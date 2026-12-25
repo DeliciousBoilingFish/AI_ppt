@@ -78,21 +78,21 @@ export function defaultBoxes(page, index) {
       id: "title",
       role: "title",
       text: page?.title || "",
-      x: 6,
+      x: 8,
       y: 12,
-      w: 88,
+      w: 84,
       h: 12,
-      fontSize: 28,
+      fontSize: 30,
     }),
     ...bullets.map((bullet, bulletIndex) =>
       textBox({
         id: `bullet-${bulletIndex}`,
         role: "bullet",
         text: bullet,
-        x: 6,
-        y: 28 + bulletIndex * 11,
-        w: 48,
-        h: 10,
+        x: 8,
+        y: 28 + bulletIndex * 9,
+        w: 50,
+        h: 8.5,
         fontSize: 16,
       }),
     ),
@@ -102,24 +102,25 @@ export function defaultBoxes(page, index) {
       role: "image",
       image: page?.image || "",
       hint: page?.imageHint || "",
-      x: 58,
+      x: 61,
       y: 28,
-      w: 34,
-      h: 54,
+      w: 31,
+      h: 60,
     },
   ];
 }
 
 export function syncPageFromBoxes(page) {
   const boxes = Array.isArray(page?.boxes) ? page.boxes : [];
+  const hasBoxes = boxes.length > 0 || Array.isArray(page?.boxes);
   const titleBox = boxes.find((box) => box.role === "title");
   const bulletBoxes = boxes.filter((box) => box.role === "bullet");
   const imageBox = boxes.find((box) => box.role === "image");
   return {
     ...page,
-    title: titleBox ? titleBox.text : page?.title || "",
-    bullets: bulletBoxes.length ? bulletBoxes.map((box) => box.text) : page?.bullets || [],
-    image: imageBox ? imageBox.image || "" : page?.image || "",
+    title: titleBox ? titleBox.text : hasBoxes ? "" : page?.title || "",
+    bullets: hasBoxes ? bulletBoxes.map((box) => box.text) : page?.bullets || [],
+    image: imageBox ? imageBox.image || "" : hasBoxes ? "" : page?.image || "",
     imageHint: imageBox ? imageBox.hint || page?.imageHint || "" : page?.imageHint || "",
     boxes,
   };
@@ -131,7 +132,7 @@ export function ensurePageBoxes(page, index) {
     bullets: Array.isArray(page?.bullets) ? page.bullets : [],
     imageHint: page?.imageHint || "",
     image: page?.image || "",
-    boxes: Array.isArray(page?.boxes) && page.boxes.length ? page.boxes : defaultBoxes(page, index),
+    boxes: Array.isArray(page?.boxes) ? page.boxes : defaultBoxes(page, index),
   };
   return syncPageFromBoxes(next);
 }
@@ -176,6 +177,13 @@ export function updateBox(page, boxId, patch) {
   const boxes = (page.boxes || []).map((box) => (box.id === boxId ? { ...box, ...patch } : box));
   return syncPageFromBoxes({ ...page, boxes });
 }
+
+export function deleteBox(page, boxId) {
+  const boxes = (page.boxes || []).filter((box) => box.id !== boxId);
+  return syncPageFromBoxes({ ...page, boxes });
+}
+
+export const MIN_BOX_SIZE = 6;
 
 export function boxFontSize(box) {
   const size = Number(box?.fontSize);

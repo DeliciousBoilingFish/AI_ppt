@@ -10,6 +10,7 @@ import {
   DEFAULT_SIZE,
   boxFontSize,
   ensurePageBoxes,
+  deleteBox,
   insertImageBox,
   insertTextBox,
   updateBox,
@@ -402,6 +403,12 @@ export default function App() {
       }
       const target = event.target;
       if (target && (target.isContentEditable || target.closest?.("[contenteditable='true']"))) return;
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedBoxId && current) {
+        event.preventDefault();
+        updatePage(deleteBox(ensurePageBoxes(current, active), selectedBoxId));
+        setSelectedBoxId("");
+        return;
+      }
       if (event.key === "ArrowRight") {
         event.preventDefault();
         setActive((index) => Math.min(pages.length - 1, index + 1));
@@ -413,7 +420,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, createStep, pages.length, showing]);
+  }, [view, createStep, pages, active, showing, selectedBoxId, current]);
 
   return (
     <div

@@ -276,7 +276,7 @@ body {
 }
 
 .slide-rule.slide-chrome {
-  left: 6%;
+  left: 8%;
   top: 8%;
   margin: 0;
 }
@@ -308,6 +308,42 @@ body {
   border-color: var(--accent);
   z-index: 3;
   box-shadow: 0 0 0 1.5px var(--accent);
+  overflow: visible;
+}
+
+.slide-resize-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  z-index: 4;
+  touch-action: none;
+}
+
+.slide-resize-handle.is-nw {
+  left: -5px;
+  top: -5px;
+  cursor: nwse-resize;
+}
+
+.slide-resize-handle.is-ne {
+  right: -5px;
+  top: -5px;
+  cursor: nesw-resize;
+}
+
+.slide-resize-handle.is-sw {
+  left: -5px;
+  bottom: -5px;
+  cursor: nesw-resize;
+}
+
+.slide-resize-handle.is-se {
+  right: -5px;
+  bottom: -5px;
+  cursor: nwse-resize;
 }
 
 .slide-box-copy.is-editing {
@@ -323,6 +359,7 @@ body {
 .slide-box-copy {
   cursor: grab;
   line-height: 1.3;
+  overflow: hidden;
 }
 
 .slide-box-copy.is-title {
@@ -368,6 +405,11 @@ body {
 .slide-box-image.has-image {
   padding: 0;
   background: #efe7d8;
+}
+
+.slide-box-copy.is-selected,
+.slide-box-image.is-selected {
+  overflow: visible;
 }
 
 .slide-box-image img {

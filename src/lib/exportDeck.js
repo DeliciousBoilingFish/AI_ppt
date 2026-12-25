@@ -68,7 +68,7 @@ export async function downloadPptx({ topic, audience, pages }) {
       });
     } else {
       slide.addShape(pptx.ShapeType.rect, {
-        x: inchX(6),
+        x: inchX(8),
         y: inchY(8),
         w: 0.7,
         h: 0.08,
@@ -76,7 +76,7 @@ export async function downloadPptx({ topic, audience, pages }) {
       });
     }
 
-    page.boxes.forEach((box) => {
+    (page.boxes || []).forEach((box) => {
       if (box.kind === "image") {
         if (box.image) {
           slide.addImage({

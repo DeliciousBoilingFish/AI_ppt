@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { readImageFile } from "../lib/readImage.js";
 import {
+  MIN_BOX_SIZE,
   boxFontSize,
   ensurePageBoxes,
   fontCss,
   updateBox,
 } from "../lib/slideBoxes.js";
+
+const RESIZE_HANDLES = ["nw", "ne", "sw", "se"];
 
 function imageHintFor(page, box) {
   const hint = String(box?.hint || page?.imageHint || "").trim();
@@ -101,6 +104,7 @@ export default function SlideCanvas({
   const fileRef = useRef(null);
   const slideRef = useRef(null);
   const dragRef = useRef(null);
+  const resizeRef = useRef(null);
   const pendingImageId = useRef("");
   const canEdit = editable && !compact;
   const boxed = ensurePageBoxes(page, index);
@@ -110,6 +114,7 @@ export default function SlideCanvas({
     setEditing("");
     setImageError("");
     dragRef.current = null;
+    resizeRef.current = null;
   }, [index, page?.title]);
 
   function selectBox(boxId) {
@@ -128,9 +133,107 @@ export default function SlideCanvas({
     onChange?.(updateBox(boxed, boxId, { text: next }));
   }
 
+  function applyBoxRect(boxId, rect) {
+    const node = slideRef.current?.querySelector(`[data-box-id="${boxId}"]`);
+    if (!node) return;
+    node.style.left = `${rect.x}%`;
+    node.style.top = `${rect.y}%`;
+    node.style.width = `${rect.w}%`;
+    node.style.height = `${rect.h}%`;
+    node.style.minHeight = `${rect.h}%`;
+  }
+
+  function onResizePointerDown(event, box, handle) {
+    if (!canEdit || editing) return;
+    if (event.button != null && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectBox(box.id);
+    const slide = slideRef.current;
+    if (!slide) return;
+    const rect = slide.getBoundingClientRect();
+    const node = event.currentTarget.parentElement;
+    resizeRef.current = {
+      id: box.id,
+      handle,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      origX: box.x,
+      origY: box.y,
+      origW: box.w,
+      origH: box.h || (node.offsetHeight / rect.height) * 100,
+      slideW: rect.width,
+      slideH: rect.height,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+
+  function onResizePointerMove(event) {
+    const resize = resizeRef.current;
+    if (!resize || resize.pointerId !== event.pointerId) return;
+    const dx = ((event.clientX - resize.startX) / resize.slideW) * 100;
+    const dy = ((event.clientY - resize.startY) / resize.slideH) * 100;
+    let x = resize.origX;
+    let y = resize.origY;
+    let w = resize.origW;
+    let h = resize.origH;
+    if (resize.handle.includes("e")) w = resize.origW + dx;
+    if (resize.handle.includes("s")) h = resize.origH + dy;
+    if (resize.handle.includes("w")) {
+      w = resize.origW - dx;
+      x = resize.origX + dx;
+    }
+    if (resize.handle.includes("n")) {
+      h = resize.origH - dy;
+      y = resize.origY + dy;
+    }
+    if (w < MIN_BOX_SIZE) {
+      if (resize.handle.includes("w")) x = resize.origX + resize.origW - MIN_BOX_SIZE;
+      w = MIN_BOX_SIZE;
+    }
+    if (h < MIN_BOX_SIZE) {
+      if (resize.handle.includes("n")) y = resize.origY + resize.origH - MIN_BOX_SIZE;
+      h = MIN_BOX_SIZE;
+    }
+    x = clamp(x, 0, 100 - MIN_BOX_SIZE);
+    y = clamp(y, 0, 100 - MIN_BOX_SIZE);
+    w = clamp(w, MIN_BOX_SIZE, 100 - x);
+    h = clamp(h, MIN_BOX_SIZE, 100 - y);
+    resize.next = { x, y, w, h };
+    applyBoxRect(resize.id, resize.next);
+  }
+
+  function onResizePointerUp(event) {
+    const resize = resizeRef.current;
+    if (!resize || resize.pointerId !== event.pointerId) return;
+    resizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (resize.next) onChange?.(updateBox(boxed, resize.id, resize.next));
+  }
+
+  function renderHandles(box, selectedBox) {
+    if (!canEdit || !selectedBox || editing === box.id) return null;
+    return RESIZE_HANDLES.map((handle) => (
+      <span
+        key={handle}
+        className={`slide-resize-handle is-${handle}`}
+        data-resize={handle}
+        onPointerDown={(event) => onResizePointerDown(event, box, handle)}
+        onPointerMove={onResizePointerMove}
+        onPointerUp={onResizePointerUp}
+        onPointerCancel={onResizePointerUp}
+        onClick={(event) => event.stopPropagation()}
+      />
+    ));
+  }
+
   function onBoxPointerDown(event, box) {
     if (!canEdit || editing === box.id) return;
     if (event.button != null && event.button !== 0) return;
+    if (event.target.closest?.(".slide-resize-handle")) return;
     event.stopPropagation();
     if (editing && editing !== box.id) {
       selectBox(box.id);
@@ -231,8 +334,8 @@ export default function SlideCanvas({
           left: `${box.x}%`,
           top: `${box.y}%`,
           width: `${box.w}%`,
-          height: box.kind === "image" ? `${box.h}%` : undefined,
-          minHeight: box.kind === "text" ? `${box.h || 8}%` : undefined,
+          height: `${box.h || (box.kind === "image" ? 40 : 8)}%`,
+          minHeight: `${box.h || (box.kind === "image" ? 40 : 8)}%`,
           fontFamily: box.kind === "text" ? fontCss(box.fontFamily) : undefined,
           fontSize: box.kind === "text" ? `calc(${boxFontSize(box)} * 100cqw / 960)` : undefined,
         };
@@ -257,6 +360,7 @@ export default function SlideCanvas({
             >
               {box.image ? <img src={box.image} alt={hint} /> : <p className="slide-image-hint">{hint}</p>}
               {imageError && selectedBox ? <p className="slide-image-error">{imageError}</p> : null}
+              {renderHandles(box, selectedBox)}
             </div>
           );
         }
@@ -290,6 +394,7 @@ export default function SlideCanvas({
               onStartEdit={() => startEdit(box.id)}
               onCommit={(next) => commitText(box.id, next)}
             />
+            {renderHandles(box, selectedBox)}
           </div>
         );
       })}
