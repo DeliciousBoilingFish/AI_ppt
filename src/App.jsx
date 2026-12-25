@@ -257,7 +257,11 @@ export default function App() {
   }, [view, createStep, pages.length]);
 
   return (
-    <div className="min-h-screen">
+    <div
+      className={`flex flex-col ${
+        view === VIEWS.CREATE && createStep === "slides" ? "h-dvh overflow-hidden" : "min-h-screen"
+      }`}
+    >
       <header className="border-b border-stone-200 bg-[#fbfaf7]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-4">
           <div>
@@ -336,7 +340,11 @@ export default function App() {
         </div>
       </header>
 
-      <main className={`mx-auto px-5 py-6 ${createStep === "slides" && view === VIEWS.CREATE ? "max-w-7xl" : "max-w-6xl"}`}>
+      <main
+        className={`mx-auto flex w-full flex-1 flex-col px-5 py-6 ${
+          createStep === "slides" && view === VIEWS.CREATE ? "min-h-0 max-w-7xl overflow-hidden" : "max-w-6xl"
+        }`}
+      >
         {generating ? (
           <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             {busy}完成后会自动进入下一步。
@@ -420,7 +428,7 @@ export default function App() {
             )}
           </section>
         ) : (
-          <div>
+          <div className={createStep === "slides" ? "flex min-h-0 flex-1 flex-col" : undefined}>
               {createStep === "form" ? (
                 <form onSubmit={onCreateOutline} className="rounded-2xl bg-white p-6 shadow-sm">
                   <h2 className="text-lg font-semibold">填写演示信息</h2>
