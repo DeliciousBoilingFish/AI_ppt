@@ -80,13 +80,32 @@ export async function downloadPptx({ topic, audience, pages }) {
       (page.bullets || []).forEach((bullet, bulletIndex) => {
         slide.addText(`•  ${bullet}`, {
           x: 0.9,
-          y: 1.85 + bulletIndex * 0.72,
-          w: 11.4,
-          h: 0.64,
+          y: 1.8 + bulletIndex * 0.78,
+          w: 6.3,
+          h: 0.7,
           fontFace: "Microsoft YaHei",
-          fontSize: 18,
+          fontSize: 16,
           color: "292524",
         });
+      });
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 7.55,
+        y: 1.8,
+        w: 4.95,
+        h: 4.7,
+        fill: { color: "F3EBDD" },
+        line: { color: "C4A46A", width: 1.25, dashType: "dash" },
+        rectRadius: 0.08,
+      });
+      slide.addText("此处可添加图片", {
+        x: 7.55,
+        y: 3.85,
+        w: 4.95,
+        h: 0.5,
+        fontFace: "Microsoft YaHei",
+        fontSize: 14,
+        color: "8A7344",
+        align: "center",
       });
     }
 

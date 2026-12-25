@@ -23,11 +23,16 @@ export default function SlideCanvas({ page, index, audience }) {
             <p className="slide-kicker">第 {index + 1} 页</p>
             <div className="slide-rule" />
             <h2 className="slide-heading">{page.title}</h2>
-            <ul className="slide-bullets" style={{ marginTop: "1.3em" }}>
-              {(page.bullets || []).map((bullet, bulletIndex) => (
-                <li key={`${bulletIndex}-${bullet}`}>{bullet}</li>
-              ))}
-            </ul>
+            <div className="slide-body">
+              <ul className="slide-bullets">
+                {(page.bullets || []).map((bullet, bulletIndex) => (
+                  <li key={`${bulletIndex}-${bullet}`}>{bullet}</li>
+                ))}
+              </ul>
+              <div className="slide-image-slot" aria-label="图片占位">
+                此处可添加图片
+              </div>
+            </div>
           </>
         )}
       </div>

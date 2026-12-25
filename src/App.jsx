@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PresentOverlay from "./components/PresentOverlay.jsx";
 import SlideCanvas from "./components/SlideCanvas.jsx";
 import { connectAnnaRuntime } from "./lib/anna.js";
@@ -47,10 +47,28 @@ export default function App() {
   const [presenting, setPresenting] = useState(false);
   const [works, setWorks] = useState(() => loadWorks());
   const [currentWorkId, setCurrentWorkId] = useState("");
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuRef = useRef(null);
 
   useEffect(() => {
     connectAnnaRuntime().then(() => resolveActiveProvider().then(setProvider));
   }, []);
+
+  useEffect(() => {
+    if (!createMenuOpen) return undefined;
+    function onPointerDown(event) {
+      if (!createMenuRef.current?.contains(event.target)) setCreateMenuOpen(false);
+    }
+    function onKey(event) {
+      if (event.key === "Escape") setCreateMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [createMenuOpen]);
 
   const current = pages[active];
   const generating = Boolean(busy);
@@ -100,7 +118,13 @@ export default function App() {
   function openCreate(step = "form") {
     setView(VIEWS.CREATE);
     setCreateStep(stepEnabled(step) ? step : "form");
+    setCreateMenuOpen(false);
     setError("");
+  }
+
+  function startNewWork() {
+    resetDraft();
+    openCreate("form");
   }
 
   function resetDraft() {
@@ -247,20 +271,60 @@ export default function App() {
               onClick={() => {
                 setWorks(loadWorks());
                 setView(VIEWS.WORKS);
+                setCreateMenuOpen(false);
                 setError("");
               }}
             >
               我的作品
             </button>
-            <button
-              type="button"
-              className={`rounded-lg px-3 py-2 text-sm ${
-                view === VIEWS.CREATE ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
-              }`}
-              onClick={() => openCreate(createStep)}
-            >
-              AI 创建
-            </button>
+            <div className="relative" ref={createMenuRef}>
+              <button
+                type="button"
+                className={`rounded-lg px-3 py-2 text-sm ${
+                  view === VIEWS.CREATE ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
+                }`}
+                aria-expanded={createMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => {
+                  setView(VIEWS.CREATE);
+                  setCreateMenuOpen((open) => !open);
+                  setError("");
+                }}
+              >
+                AI 创建
+                <span className="ml-1 text-xs opacity-70">▾</span>
+              </button>
+              {createMenuOpen ? (
+                <div
+                  className="absolute right-0 z-20 mt-2 min-w-40 rounded-xl border border-stone-200 bg-white p-1 shadow-lg"
+                  role="menu"
+                >
+                  {CREATE_STEPS.map((step) => {
+                    const enabled = stepEnabled(step.id) && !generating;
+                    const selected = view === VIEWS.CREATE && createStep === step.id;
+                    return (
+                      <button
+                        key={step.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={!enabled}
+                        onClick={() => enabled && openCreate(step.id)}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${
+                          selected
+                            ? "bg-stone-900 text-white"
+                            : enabled
+                              ? "text-stone-700 hover:bg-stone-100"
+                              : "cursor-not-allowed text-stone-400"
+                        }`}
+                      >
+                        <span>{step.label}</span>
+                        {selected ? <span className="text-xs text-[#c4a46a]">当前</span> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           </nav>
 
           <p className="text-sm text-stone-500">
@@ -312,12 +376,9 @@ export default function App() {
               <button
                 type="button"
                 className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
-                onClick={() => {
-                  resetDraft();
-                  openCreate("form");
-                }}
+                onClick={startNewWork}
               >
-                去 AI 创建
+                新建一份
               </button>
             </div>
 
@@ -328,10 +389,7 @@ export default function App() {
                 <button
                   type="button"
                   className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
-                  onClick={() => {
-                    resetDraft();
-                    openCreate("form");
-                  }}
+                  onClick={startNewWork}
                 >
                   开始创建
                 </button>
@@ -359,48 +417,7 @@ export default function App() {
             )}
           </section>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)]">
-            <aside className="rounded-2xl bg-white p-3 shadow-sm">
-              <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">AI 创建</p>
-              <div className="flex flex-col gap-1">
-                {CREATE_STEPS.map((step) => {
-                  const enabled = stepEnabled(step.id) && !generating;
-                  const selected = createStep === step.id;
-                  return (
-                    <button
-                      key={step.id}
-                      type="button"
-                      disabled={!enabled}
-                      onClick={() => enabled && setCreateStep(step.id)}
-                      className={`rounded-lg px-3 py-2 text-left text-sm ${
-                        selected
-                          ? "bg-stone-900 text-white"
-                          : enabled
-                            ? "hover:bg-stone-100"
-                            : "cursor-not-allowed text-stone-400"
-                      }`}
-                    >
-                      {step.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {hasPages ? (
-                <button
-                  type="button"
-                  className="mt-4 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-                  disabled={generating}
-                  onClick={() => {
-                    resetDraft();
-                    setCreateStep("form");
-                  }}
-                >
-                  新建一份
-                </button>
-              ) : null}
-            </aside>
-
-            <div>
+          <div>
               {createStep === "form" ? (
                 <form onSubmit={onCreateOutline} className="rounded-2xl bg-white p-6 shadow-sm">
                   <h2 className="text-lg font-semibold">填写演示信息</h2>
@@ -609,6 +626,11 @@ export default function App() {
                             onChange={(e) => updateBullet(bulletIndex, e.target.value)}
                           />
                         ))}
+                        {active > 0 ? (
+                          <p className="rounded-lg border border-dashed border-[#c4a46a] bg-[#f7f4ee] px-3 py-2 text-sm text-stone-500">
+                            此处可添加图片
+                          </p>
+                        ) : null}
                       </div>
 
                       <label className="mt-4 block text-sm font-medium">
@@ -676,7 +698,7 @@ export default function App() {
                           <li key={index} className="rounded-2xl border border-stone-200 p-4">
                             <p className="text-xs tracking-wide text-stone-500">第 {index + 1} 页</p>
                             <h3 className="mt-1 text-base font-semibold">{page.title}</h3>
-                            <div className="mt-3 max-w-3xl">
+                            <div className="mt-3">
                               <SlideCanvas page={page} index={index} audience={brief.audience} />
                             </div>
                             <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-stone-700">
@@ -696,7 +718,6 @@ export default function App() {
                   )}
                 </section>
               ) : null}
-            </div>
           </div>
         )}
       </main>
