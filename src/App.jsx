@@ -60,6 +60,8 @@ export default function App() {
   const [provider, setProvider] = useState("mock");
   const [works, setWorks] = useState(() => loadWorks());
   const [currentWorkId, setCurrentWorkId] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState("");
+  const deletedWorkIdsRef = useRef(new Set());
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const createMenuRef = useRef(null);
   const thumbsRef = useRef(null);
@@ -110,6 +112,7 @@ export default function App() {
 
   function persistCurrentWork(nextPages = pages, nextOutline = outline) {
     if (!currentWorkId || nextPages.length === 0) return works;
+    if (deletedWorkIdsRef.current.has(currentWorkId)) return works;
     const existing = works.find((item) => item.id === currentWorkId);
     const saved = saveWork({
       id: currentWorkId,
@@ -121,6 +124,7 @@ export default function App() {
       pages: persistablePages(nextPages),
       createdAt: existing?.createdAt || new Date().toISOString(),
     });
+    if (deletedWorkIdsRef.current.has(currentWorkId)) return works;
     setWorks(saved);
     return saved;
   }
@@ -157,6 +161,7 @@ export default function App() {
     setPages([]);
     setActive(0);
     setCurrentWorkId("");
+    setPendingDeleteId("");
     setCreateStep("form");
     setError("");
     setFailedKind("");
@@ -242,16 +247,34 @@ export default function App() {
     setSelectedBoxId("");
   }
 
-  function removeWork(work, event) {
+  function askRemoveWork(work, event) {
     event?.preventDefault?.();
     event?.stopPropagation?.();
-    const name = work.topic || "未命名作品";
-    if (!window.confirm(`确定删除「${name}」？删除后无法恢复。`)) return;
-    const next = deleteWork(work.id);
-    setWorks(next);
-    if (currentWorkId === work.id) {
-      resetDraft();
-      setView(VIEWS.WORKS);
+    setPendingDeleteId(work.id);
+    setError("");
+  }
+
+  function cancelRemoveWork(event) {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    setPendingDeleteId("");
+  }
+
+  function confirmRemoveWork(work, event) {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    deletedWorkIdsRef.current.add(work.id);
+    setPendingDeleteId("");
+    try {
+      const next = deleteWork(work.id);
+      setWorks(next.filter((item) => item.id !== work.id));
+      if (currentWorkId === work.id) {
+        resetDraft();
+        setView(VIEWS.WORKS);
+      }
+    } catch (err) {
+      deletedWorkIdsRef.current.delete(work.id);
+      setError(err.message || "删除作品失败。");
     }
   }
 
@@ -480,6 +503,7 @@ export default function App() {
                 setWorks(loadWorks());
                 setView(VIEWS.WORKS);
                 setCreateMenuOpen(false);
+                setPendingDeleteId("");
                 setError("");
                 setShowing(false);
               }}
@@ -624,14 +648,33 @@ export default function App() {
                       </p>
                       <p className="mt-3 text-xs text-stone-400">{formatTime(work.updatedAt || work.createdAt)}</p>
                     </button>
-                    <button
-                      type="button"
-                      className="work-delete"
-                      aria-label={`删除作品 ${work.topic || "未命名作品"}`}
-                      onClick={(event) => removeWork(work, event)}
-                    >
-                      删除
-                    </button>
+                    {pendingDeleteId === work.id ? (
+                      <div className="work-delete-confirm" onClick={(event) => event.stopPropagation()}>
+                        <p>确定删除「{work.topic || "未命名作品"}」？</p>
+                        <div className="work-delete-confirm-actions">
+                          <button type="button" className="work-delete-cancel" onClick={cancelRemoveWork}>
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="work-delete"
+                            aria-label={`确认删除作品 ${work.topic || "未命名作品"}`}
+                            onClick={(event) => confirmRemoveWork(work, event)}
+                          >
+                            确认删除
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="work-delete"
+                        aria-label={`删除作品 ${work.topic || "未命名作品"}`}
+                        onClick={(event) => askRemoveWork(work, event)}
+                      >
+                        删除
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
