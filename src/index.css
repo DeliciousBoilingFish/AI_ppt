@@ -83,6 +83,50 @@ body {
   cursor: grab;
 }
 
+.work-delete {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 1;
+  border: 1px solid #e4ddd0;
+  border-radius: 8px;
+  background: #fff;
+  color: #9f1239;
+  padding: 4px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.work-delete:hover {
+  border-color: #9f1239;
+}
+
+.slide-thumb-item {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.slide-thumb-delete {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(28, 25, 23, 0.82);
+  color: #fff;
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.slide-thumb-delete:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .slide-thumb {
   display: block;
   position: relative;

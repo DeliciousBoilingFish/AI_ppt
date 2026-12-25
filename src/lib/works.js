@@ -34,6 +34,11 @@ export function saveWork(work) {
   return loadWorks();
 }
 
+export function deleteWork(id) {
+  writeStore(readStore().filter((item) => item && item.id !== id));
+  return loadWorks();
+}
+
 export function createWorkId() {
   return `work-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }

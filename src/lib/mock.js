@@ -16,7 +16,11 @@ function outlineTitles(topic, audience, pageCount) {
     "下一步行动清单",
     "讨论时可以追问的问题",
   ];
-  return templates.slice(0, pageCount);
+  const count = Math.max(1, Number.parseInt(pageCount, 10) || 8);
+  return Array.from({ length: count }, (_, index) => {
+    if (index < templates.length) return templates[index];
+    return `${topic}的补充说明 ${index - templates.length + 1}`;
+  });
 }
 
 function pageBullets(index, total, topic, audience, extra, title) {
@@ -104,7 +108,8 @@ function pageImageHint(index, total, topic, title) {
     "讨论现场或会议记录照片",
   ];
   if (index === total - 1) return hints[6];
-  return hints[Math.min(index - 1, hints.length - 1)];
+  if (index - 1 < hints.length) return hints[index - 1];
+  return `${topic}相关的补充配图`;
 }
 
 function maybeFailOnce(kind) {

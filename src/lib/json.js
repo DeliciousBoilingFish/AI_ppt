@@ -17,7 +17,7 @@ export function extractJson(text) {
 export function clampPageCount(value) {
   const n = Number.parseInt(value, 10);
   if (Number.isNaN(n)) return 8;
-  return Math.min(10, Math.max(6, n));
+  return Math.max(1, n);
 }
 
 export function normalizeBullets(bullets) {
