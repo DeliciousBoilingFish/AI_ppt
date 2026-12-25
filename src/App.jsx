@@ -57,6 +57,8 @@ export default function App() {
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const createMenuRef = useRef(null);
   const thumbsRef = useRef(null);
+  const thumbBarRef = useRef(null);
+  const thumbDragRef = useRef(null);
   const [thumbBar, setThumbBar] = useState({ visible: false, top: 0, height: 48 });
   const [showing, setShowing] = useState(false);
 
@@ -241,6 +243,45 @@ export default function App() {
     setThumbBar({ visible: true, top, height });
   }
 
+  function moveThumbBarTo(clientY) {
+    const list = thumbsRef.current;
+    const track = thumbBarRef.current;
+    const drag = thumbDragRef.current;
+    if (!list || !track || !drag) return;
+    const overflow = list.scrollHeight - list.clientHeight;
+    const maxTop = Math.max(0, track.clientHeight - thumbBar.height);
+    const top = Math.min(maxTop, Math.max(0, clientY - drag.trackTop - drag.offset));
+    list.scrollTop = maxTop <= 0 || overflow <= 0 ? 0 : (top / maxTop) * overflow;
+    syncThumbBar();
+  }
+
+  function onThumbBarPointerDown(event) {
+    const list = thumbsRef.current;
+    const track = thumbBarRef.current;
+    if (!list || !track) return;
+    event.preventDefault();
+    track.setPointerCapture(event.pointerId);
+    const rect = track.getBoundingClientRect();
+    const thumbRect = track.querySelector(".slide-thumbs-bar-thumb")?.getBoundingClientRect();
+    const onThumb = thumbRect && event.clientY >= thumbRect.top && event.clientY <= thumbRect.bottom;
+    const offset = onThumb ? event.clientY - thumbRect.top : thumbBar.height / 2;
+    thumbDragRef.current = { offset, trackTop: rect.top };
+    moveThumbBarTo(event.clientY);
+  }
+
+  function onThumbBarPointerMove(event) {
+    if (!thumbDragRef.current) return;
+    moveThumbBarTo(event.clientY);
+  }
+
+  function onThumbBarPointerUp(event) {
+    if (!thumbDragRef.current) return;
+    thumbDragRef.current = null;
+    if (thumbBarRef.current?.hasPointerCapture?.(event.pointerId)) {
+      thumbBarRef.current.releasePointerCapture(event.pointerId);
+    }
+  }
+
   useEffect(() => {
     if (view !== VIEWS.CREATE || createStep !== "slides") return undefined;
     syncThumbBar();
@@ -248,8 +289,33 @@ export default function App() {
     if (!el) return undefined;
     const observer = new ResizeObserver(() => syncThumbBar());
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [view, createStep, pages, active]);
+    function onWheel(event) {
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      if (!delta) return;
+      const next = Math.min(el.scrollHeight - el.clientHeight, Math.max(0, el.scrollTop + delta));
+      if (next === el.scrollTop) return;
+      event.preventDefault();
+      el.scrollTop = next;
+      syncThumbBar();
+    }
+    el.addEventListener("wheel", onWheel, { passive: false });
+    const bar = thumbBarRef.current;
+    function onBarWheel(event) {
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      if (!delta) return;
+      event.preventDefault();
+      el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, Math.max(0, el.scrollTop + delta));
+      syncThumbBar();
+    }
+    bar?.addEventListener("wheel", onBarWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("wheel", onWheel);
+      bar?.removeEventListener("wheel", onBarWheel);
+    };
+  }, [view, createStep, pages, active, thumbBar.visible, thumbBar.height]);
 
   function openWork(work) {
     setTopic(work.topic || "");
@@ -304,7 +370,7 @@ export default function App() {
   return (
     <div
       className={`flex flex-col ${
-        view === VIEWS.CREATE && createStep === "slides" ? "h-dvh overflow-hidden" : "min-h-screen"
+        view === VIEWS.CREATE && createStep === "slides" ? "slides-shell" : "min-h-screen"
       }`}
     >
       <header className="border-b border-stone-200 bg-[#fbfaf7]">
@@ -388,7 +454,7 @@ export default function App() {
 
       <main
         className={`mx-auto flex w-full flex-1 flex-col px-5 py-6 ${
-          createStep === "slides" && view === VIEWS.CREATE ? "min-h-0 max-w-7xl overflow-hidden" : "max-w-6xl"
+          createStep === "slides" && view === VIEWS.CREATE ? "min-h-0 max-w-7xl" : "max-w-6xl"
         }`}
       >
         {generating ? (
@@ -618,7 +684,7 @@ export default function App() {
               {createStep === "slides" && current ? (
                 <section className="slide-editor">
                   <aside className="slide-thumbs-shell" aria-label="幻灯片缩略图">
-                    <div className="slide-thumbs" ref={thumbsRef} onScroll={syncThumbBar}>
+                    <div className="slide-thumbs" id="slide-thumbs" ref={thumbsRef} onScroll={syncThumbBar} tabIndex={0}>
                       {pages.map((page, index) => (
                         <button
                           key={index}
@@ -633,7 +699,20 @@ export default function App() {
                       ))}
                     </div>
                     {thumbBar.visible ? (
-                      <div className="slide-thumbs-bar" aria-hidden="true">
+                      <div
+                        className="slide-thumbs-bar"
+                        ref={thumbBarRef}
+                        role="scrollbar"
+                        aria-label="缩略图列表滚动条"
+                        aria-controls="slide-thumbs"
+                        aria-orientation="vertical"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        onPointerDown={onThumbBarPointerDown}
+                        onPointerMove={onThumbBarPointerMove}
+                        onPointerUp={onThumbBarPointerUp}
+                        onPointerCancel={onThumbBarPointerUp}
+                      >
                         <div
                           className="slide-thumbs-bar-thumb"
                           style={{ height: `${thumbBar.height}px`, transform: `translateY(${thumbBar.top}px)` }}
