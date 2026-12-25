@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:api": "python3 backend/app.py",
+    "dev:all": "node scripts/dev-all.mjs",
     "build": "vite build && node scripts/copy-bundle.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "preview:bundle": "vite preview --outDir bundle --host 127.0.0.1 --port 4174"

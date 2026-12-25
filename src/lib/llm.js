@@ -1,8 +1,9 @@
 import { connectAnnaRuntime, getAnnaRuntime, hasAnnaLlm } from "./anna.js";
+import { apiSend, usesLocalApi } from "./api.js";
 import { extractJson, normalizeBullets } from "./json.js";
 import { mockComplete } from "./mock.js";
 
-// 调用点：Anna 运行时走平台模型；没有运行时时走本地 mock。不读取、不携带任何外部模型 Key。
+// 有宿主模型时走平台；本地开发没有运行时则走 Python 接口的 mock。不读取、不携带任何外部模型 Key。
 export const LLM_MODE = {
   AUTO: "auto",
   MOCK: "mock",
@@ -21,9 +22,14 @@ export function getLlmMode() {
 
 export async function resolveActiveProvider() {
   await connectAnnaRuntime();
-  if (preferredMode === LLM_MODE.MOCK) return "mock";
-  if (preferredMode === LLM_MODE.ANNA) return hasAnnaLlm() ? "anna" : "mock";
-  return hasAnnaLlm() ? "anna" : "mock";
+  if (preferredMode === LLM_MODE.MOCK) return usesLocalApi() ? "local" : "mock";
+  if (preferredMode === LLM_MODE.ANNA) return hasAnnaLlm() ? "anna" : usesLocalApi() ? "local" : "mock";
+  if (hasAnnaLlm()) return "anna";
+  return usesLocalApi() ? "local" : "mock";
+}
+
+async function localComplete(path, input) {
+  return apiSend(path, "POST", input);
 }
 
 function outlinePrompt({ topic, audience, extra, pageCount }) {
@@ -154,7 +160,9 @@ export async function generateOutline(input) {
   const raw =
     provider === "anna"
       ? await annaComplete(outlinePrompt(input), { maxTokens: Math.max(2048, (input.pageCount || 8) * 120) })
-      : await mockComplete({ ...input, kind: "outline" });
+      : provider === "local"
+        ? await localComplete("/api/outline", input)
+        : await mockComplete({ ...input, kind: "outline" });
 
   const pages = Array.isArray(raw.pages) ? raw.pages : [];
   if (pages.length !== input.pageCount) {
@@ -172,7 +180,9 @@ export async function generateDeck(input) {
   const raw =
     provider === "anna"
       ? await annaComplete(deckPrompt(input), { maxTokens: 8192, preferStream: true })
-      : await mockComplete({ ...input, kind: "deck" });
+      : provider === "local"
+        ? await localComplete("/api/deck", { ...input, outline: input.outline })
+        : await mockComplete({ ...input, kind: "deck" });
 
   const pages = Array.isArray(raw.pages) ? raw.pages : [];
   if (pages.length !== input.outline.length) {

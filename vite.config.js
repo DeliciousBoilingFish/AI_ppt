@@ -2,13 +2,22 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const apiPort = process.env.AI_PPT_API_PORT || "8765";
+const apiOrigin = process.env.AI_PPT_API_ORIGIN || `http://127.0.0.1:${apiPort}`;
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: "./",
   server: {
     host: "0.0.0.0",
     watch: {
-      ignored: ["**/bundle/**", "**/dist/**"],
+      ignored: ["**/bundle/**", "**/dist/**", "**/backend/data/**"],
+    },
+    proxy: {
+      "/api": {
+        target: apiOrigin,
+        changeOrigin: true,
+      },
     },
   },
   optimizeDeps: {
