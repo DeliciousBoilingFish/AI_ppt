@@ -56,6 +56,8 @@ export default function App() {
   const [currentWorkId, setCurrentWorkId] = useState("");
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const createMenuRef = useRef(null);
+  const thumbsRef = useRef(null);
+  const [thumbBar, setThumbBar] = useState({ visible: false, top: 0, height: 48 });
 
   useEffect(() => {
     connectAnnaRuntime().then(() => resolveActiveProvider().then(setProvider));
@@ -222,6 +224,30 @@ export default function App() {
   function goPage(nextIndex) {
     setActive(Math.min(pages.length - 1, Math.max(0, nextIndex)));
   }
+
+  function syncThumbBar() {
+    const el = thumbsRef.current;
+    if (!el) return;
+    const overflow = el.scrollHeight - el.clientHeight;
+    if (overflow <= 1) {
+      setThumbBar({ visible: false, top: 0, height: 48 });
+      return;
+    }
+    const height = Math.max(36, (el.clientHeight / el.scrollHeight) * el.clientHeight);
+    const maxTop = Math.max(0, el.clientHeight - height);
+    const top = (el.scrollTop / overflow) * maxTop;
+    setThumbBar({ visible: true, top, height });
+  }
+
+  useEffect(() => {
+    if (view !== VIEWS.CREATE || createStep !== "slides") return undefined;
+    syncThumbBar();
+    const el = thumbsRef.current;
+    if (!el) return undefined;
+    const observer = new ResizeObserver(() => syncThumbBar());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [view, createStep, pages, active]);
 
   function openWork(work) {
     setTopic(work.topic || "");
@@ -571,19 +597,29 @@ export default function App() {
 
               {createStep === "slides" && current ? (
                 <section className="slide-editor">
-                  <aside className="slide-thumbs" aria-label="幻灯片缩略图">
-                    {pages.map((page, index) => (
-                      <button
-                        key={index}
-                        type="button"
-                        className={`slide-thumb${index === active ? " is-active" : ""}`}
-                        aria-label={`第 ${index + 1} 页 ${page.title}`}
-                        aria-current={index === active ? "page" : undefined}
-                        onClick={() => goPage(index)}
-                      >
-                        <SlideCanvas page={page} index={index} audience={brief.audience} compact />
-                      </button>
-                    ))}
+                  <aside className="slide-thumbs-shell" aria-label="幻灯片缩略图">
+                    <div className="slide-thumbs" ref={thumbsRef} onScroll={syncThumbBar}>
+                      {pages.map((page, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          className={`slide-thumb${index === active ? " is-active" : ""}`}
+                          aria-label={`第 ${index + 1} 页 ${page.title}`}
+                          aria-current={index === active ? "page" : undefined}
+                          onClick={() => goPage(index)}
+                        >
+                          <SlideCanvas page={page} index={index} audience={brief.audience} compact />
+                        </button>
+                      ))}
+                    </div>
+                    {thumbBar.visible ? (
+                      <div className="slide-thumbs-bar" aria-hidden="true">
+                        <div
+                          className="slide-thumbs-bar-thumb"
+                          style={{ height: `${thumbBar.height}px`, transform: `translateY(${thumbBar.top}px)` }}
+                        />
+                      </div>
+                    ) : null}
                   </aside>
 
                   <div className="slide-stage">
