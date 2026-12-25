@@ -5,15 +5,30 @@ import { connectAnnaRuntime } from "./lib/anna.js";
 import { downloadPptx, downloadSpeakerNotes } from "./lib/exportDeck.js";
 import { clampPageCount } from "./lib/json.js";
 import { generateDeck, generateOutline, resolveActiveProvider } from "./lib/llm.js";
+import { createWorkId, loadWorks, saveWork } from "./lib/works.js";
 
-const STEPS = {
-  FORM: "form",
-  OUTLINE: "outline",
-  DECK: "deck",
+const VIEWS = {
+  WORKS: "works",
+  CREATE: "create",
 };
 
+const CREATE_STEPS = [
+  { id: "form", label: "填写信息" },
+  { id: "outline", label: "大纲" },
+  { id: "slides", label: "幻灯片" },
+  { id: "download", label: "下载" },
+];
+
+function formatTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
+
 export default function App() {
-  const [step, setStep] = useState(STEPS.FORM);
+  const [view, setView] = useState(VIEWS.CREATE);
+  const [createStep, setCreateStep] = useState("form");
   const [topic, setTopic] = useState("");
   const [audience, setAudience] = useState("");
   const [pageCount, setPageCount] = useState(8);
@@ -25,6 +40,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [provider, setProvider] = useState("mock");
   const [presenting, setPresenting] = useState(false);
+  const [works, setWorks] = useState(() => loadWorks());
+  const [currentWorkId, setCurrentWorkId] = useState("");
 
   useEffect(() => {
     connectAnnaRuntime().then(() => resolveActiveProvider().then(setProvider));
@@ -32,6 +49,8 @@ export default function App() {
 
   const current = pages[active];
   const canGenerateOutline = topic.trim().length > 0 && !busy;
+  const hasOutline = outline.length > 0;
+  const hasPages = pages.length > 0;
 
   const brief = useMemo(
     () => ({
@@ -42,6 +61,53 @@ export default function App() {
     }),
     [topic, audience, extra, pageCount],
   );
+
+  function persistCurrentWork(nextPages = pages, nextOutline = outline) {
+    if (!currentWorkId || nextPages.length === 0) return works;
+    const existing = works.find((item) => item.id === currentWorkId);
+    const saved = saveWork({
+      id: currentWorkId,
+      topic: brief.topic || topic.trim() || existing?.topic || "未命名作品",
+      audience: brief.audience,
+      extra: brief.extra,
+      pageCount: brief.pageCount,
+      outline: nextOutline,
+      pages: nextPages,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+    });
+    setWorks(saved);
+    return saved;
+  }
+
+  useEffect(() => {
+    if (!currentWorkId || pages.length === 0) return;
+    persistCurrentWork(pages, outline);
+  }, [pages, outline, topic, audience, extra, pageCount, currentWorkId]);
+
+  function stepEnabled(stepId) {
+    if (stepId === "form") return true;
+    if (stepId === "outline") return hasOutline;
+    return hasPages;
+  }
+
+  function openCreate(step = "form") {
+    setView(VIEWS.CREATE);
+    setCreateStep(stepEnabled(step) ? step : "form");
+    setError("");
+  }
+
+  function resetDraft() {
+    setTopic("");
+    setAudience("");
+    setPageCount(8);
+    setExtra("");
+    setOutline([]);
+    setPages([]);
+    setActive(0);
+    setCurrentWorkId("");
+    setCreateStep("form");
+    setError("");
+  }
 
   async function onCreateOutline(event) {
     event.preventDefault();
@@ -54,7 +120,10 @@ export default function App() {
     try {
       const next = await generateOutline(brief);
       setOutline(next);
-      setStep(STEPS.OUTLINE);
+      setPages([]);
+      setActive(0);
+      setCreateStep("outline");
+      setView(VIEWS.CREATE);
     } catch (err) {
       setError(err.message || "大纲生成失败。");
     } finally {
@@ -67,9 +136,23 @@ export default function App() {
     setBusy("正在生成全部页面…");
     try {
       const next = await generateDeck({ ...brief, outline });
+      const workId = currentWorkId || createWorkId();
+      const existing = works.find((item) => item.id === workId);
+      const saved = saveWork({
+        id: workId,
+        topic: brief.topic,
+        audience: brief.audience,
+        extra: brief.extra,
+        pageCount: brief.pageCount,
+        outline,
+        pages: next,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+      });
+      setCurrentWorkId(workId);
+      setWorks(saved);
       setPages(next);
       setActive(0);
-      setStep(STEPS.DECK);
+      setCreateStep("slides");
     } catch (err) {
       setError(err.message || "整份生成失败。");
     } finally {
@@ -89,6 +172,20 @@ export default function App() {
     const bullets = [...(current?.bullets || [])];
     bullets[bulletIndex] = value;
     updatePage({ bullets });
+  }
+
+  function openWork(work) {
+    setTopic(work.topic || "");
+    setAudience(work.audience || "");
+    setPageCount(work.pageCount || 8);
+    setExtra(work.extra || "");
+    setOutline(Array.isArray(work.outline) ? work.outline : []);
+    setPages(Array.isArray(work.pages) ? work.pages : []);
+    setActive(0);
+    setCurrentWorkId(work.id);
+    setError("");
+    setView(VIEWS.CREATE);
+    setCreateStep(Array.isArray(work.pages) && work.pages.length > 0 ? "slides" : "outline");
   }
 
   async function enterPresent() {
@@ -114,11 +211,37 @@ export default function App() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-stone-200 bg-[#fbfaf7]">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-4">
           <div>
-            <p className="text-xs tracking-[0.2em] text-stone-500">AI PPT</p>
-            <h1 className="text-xl font-semibold">演示文稿工作台</h1>
+            <p className="text-xs tracking-[0.2em] text-[#c4a46a]">AI PPT</p>
+            <h1 className="text-xl font-semibold">AI 演示文稿</h1>
           </div>
+
+          <nav className="flex items-center gap-1" aria-label="主导航">
+            <button
+              type="button"
+              className={`rounded-lg px-3 py-2 text-sm ${
+                view === VIEWS.WORKS ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
+              }`}
+              onClick={() => {
+                setWorks(loadWorks());
+                setView(VIEWS.WORKS);
+                setError("");
+              }}
+            >
+              我的作品
+            </button>
+            <button
+              type="button"
+              className={`rounded-lg px-3 py-2 text-sm ${
+                view === VIEWS.CREATE ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
+              }`}
+              onClick={() => openCreate(createStep)}
+            >
+              AI 创建
+            </button>
+          </nav>
+
           <p className="text-sm text-stone-500">
             {provider === "anna" ? "平台模型" : "本地演示生成"}
           </p>
@@ -132,200 +255,335 @@ export default function App() {
           </div>
         ) : null}
 
-        {step === STEPS.FORM ? (
-          <form onSubmit={onCreateOutline} className="mx-auto max-w-2xl rounded-2xl bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-semibold">填写演示信息</h2>
-            <p className="mt-1 text-sm text-stone-500">先出可改大纲，确认后再一次生成全部页面。</p>
-
-            <label className="mt-5 block text-sm font-medium">
-              主题 <span className="text-red-600">*</span>
-              <input
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="例如：城市夜间公共交通优化"
-                required
-              />
-            </label>
-
-            <label className="mt-4 block text-sm font-medium">
-              受众
-              <input
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-                value={audience}
-                onChange={(e) => setAudience(e.target.value)}
-                placeholder="例如：市政交通部门"
-              />
-            </label>
-
-            <label className="mt-4 block text-sm font-medium">
-              页数（6 到 10，默认 8）
-              <input
-                type="number"
-                min="6"
-                max="10"
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-                value={pageCount}
-                onChange={(e) => setPageCount(e.target.value)}
-              />
-            </label>
-
-            <label className="mt-4 block text-sm font-medium">
-              补充文字（可选）
-              <textarea
-                className="mt-1 min-h-28 w-full rounded-lg border border-stone-300 px-3 py-2"
-                value={extra}
-                onChange={(e) => setExtra(e.target.value)}
-                placeholder="可粘贴背景、数据或希望强调的观点"
-              />
-            </label>
-
-            <button
-              type="submit"
-              disabled={!canGenerateOutline}
-              className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-white disabled:opacity-50"
-            >
-              {busy || "生成大纲"}
-            </button>
-          </form>
-        ) : null}
-
-        {step === STEPS.OUTLINE ? (
-          <section className="rounded-2xl bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        {view === VIEWS.WORKS ? (
+          <section>
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold">确认大纲</h2>
-                <p className="text-sm text-stone-500">可改每页标题。生成整份后，改文字不会再次调用模型。</p>
+                <h2 className="text-lg font-semibold">我的作品</h2>
+                <p className="mt-1 text-sm text-stone-500">生成过的演示会保存在本机浏览器里。</p>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
-                  onClick={() => setStep(STEPS.FORM)}
-                >
-                  返回修改信息
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-50"
-                  onClick={onCreateDeck}
-                >
-                  {busy || "生成全部页面"}
-                </button>
-              </div>
+              <button
+                type="button"
+                className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                onClick={() => {
+                  resetDraft();
+                  openCreate("form");
+                }}
+              >
+                去 AI 创建
+              </button>
             </div>
 
-            <ol className="mt-5 space-y-3">
-              {outline.map((item, index) => (
-                <li key={index} className="rounded-xl border border-stone-200 p-3">
-                  <p className="text-xs text-stone-500">
-                    第 {index + 1} 页{index === 0 ? " · 标题页" : ""}
-                    {item.intent ? ` · ${item.intent}` : ""}
-                  </p>
-                  <input
-                    className="mt-2 w-full rounded-lg border border-stone-300 px-3 py-2"
-                    value={item.title}
-                    onChange={(e) => updateOutlineTitle(index, e.target.value)}
-                  />
-                </li>
-              ))}
-            </ol>
-          </section>
-        ) : null}
-
-        {step === STEPS.DECK && current ? (
-          <section className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-            <aside className="rounded-2xl bg-white p-3 shadow-sm">
-              <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">页面</p>
-              <div className="flex flex-col gap-1">
-                {pages.map((page, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    onClick={() => setActive(index)}
-                    className={`rounded-lg px-3 py-2 text-left text-sm ${
-                      index === active ? "bg-stone-900 text-white" : "hover:bg-stone-100"
-                    }`}
-                  >
-                    <span className="block text-xs opacity-70">第 {index + 1} 页</span>
-                    {page.title}
-                  </button>
-                ))}
+            {works.length === 0 ? (
+              <div className="rounded-2xl bg-white px-6 py-16 text-center shadow-sm">
+                <p className="text-base font-medium">还没有作品</p>
+                <p className="mt-2 text-sm text-stone-500">完成一次幻灯片生成后，作品会出现在这里。</p>
+                <button
+                  type="button"
+                  className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                  onClick={() => {
+                    resetDraft();
+                    openCreate("form");
+                  }}
+                >
+                  开始创建
+                </button>
               </div>
+            ) : (
+              <ul className="grid gap-3 md:grid-cols-2">
+                {works.map((work) => (
+                  <li key={work.id}>
+                    <button
+                      type="button"
+                      className="w-full rounded-2xl border border-stone-200 bg-white p-5 text-left shadow-sm hover:border-[#c4a46a]"
+                      onClick={() => openWork(work)}
+                    >
+                      <p className="text-xs tracking-[0.16em] text-[#c4a46a]">作品</p>
+                      <h3 className="mt-2 text-lg font-semibold">{work.topic || "未命名作品"}</h3>
+                      <p className="mt-2 text-sm text-stone-500">
+                        {work.audience ? `面向 ${work.audience}` : "未指定受众"}
+                        {work.pages?.length ? ` · ${work.pages.length} 页` : ""}
+                      </p>
+                      <p className="mt-3 text-xs text-stone-400">{formatTime(work.updatedAt || work.createdAt)}</p>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)]">
+            <aside className="rounded-2xl bg-white p-3 shadow-sm">
+              <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">AI 创建</p>
+              <div className="flex flex-col gap-1">
+                {CREATE_STEPS.map((step) => {
+                  const enabled = stepEnabled(step.id);
+                  const selected = createStep === step.id;
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      disabled={!enabled}
+                      onClick={() => enabled && setCreateStep(step.id)}
+                      className={`rounded-lg px-3 py-2 text-left text-sm ${
+                        selected
+                          ? "bg-stone-900 text-white"
+                          : enabled
+                            ? "hover:bg-stone-100"
+                            : "cursor-not-allowed text-stone-400"
+                      }`}
+                    >
+                      {step.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {hasPages ? (
+                <button
+                  type="button"
+                  className="mt-4 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  onClick={() => {
+                    resetDraft();
+                    setCreateStep("form");
+                  }}
+                >
+                  新建一份
+                </button>
+              ) : null}
             </aside>
 
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                  onClick={() => setStep(STEPS.OUTLINE)}
-                >
-                  返回大纲
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg bg-stone-900 px-3 py-2 text-sm text-white"
-                  onClick={enterPresent}
-                >
-                  全屏预览
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                  onClick={() => downloadPptx({ topic: brief.topic, audience: brief.audience, pages })}
-                >
-                  下载 PPTX
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                  onClick={() => downloadSpeakerNotes({ topic: brief.topic, pages })}
-                >
-                  下载演讲稿
-                </button>
-              </div>
+            <div>
+              {createStep === "form" ? (
+                <form onSubmit={onCreateOutline} className="rounded-2xl bg-white p-6 shadow-sm">
+                  <h2 className="text-lg font-semibold">填写演示信息</h2>
+                  <p className="mt-1 text-sm text-stone-500">先出可改大纲，确认后再一次生成全部页面。</p>
 
-              <SlideCanvas page={current} index={active} audience={brief.audience} />
-
-              <div className="rounded-2xl bg-white p-4 shadow-sm">
-                <label className="block text-sm font-medium">
-                  标题
-                  <input
-                    className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-                    value={current.title}
-                    onChange={(e) => updatePage({ title: e.target.value })}
-                  />
-                </label>
-
-                <div className="mt-4 space-y-2">
-                  <p className="text-sm font-medium">要点</p>
-                  {current.bullets.map((bullet, bulletIndex) => (
+                  <label className="mt-5 block text-sm font-medium">
+                    主题 <span className="text-red-600">*</span>
                     <input
-                      key={bulletIndex}
-                      className="w-full rounded-lg border border-stone-300 px-3 py-2"
-                      value={bullet}
-                      onChange={(e) => updateBullet(bulletIndex, e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                      value={topic}
+                      onChange={(e) => setTopic(e.target.value)}
+                      placeholder="例如：城市夜间公共交通优化"
+                      required
                     />
-                  ))}
-                </div>
+                  </label>
 
-                <label className="mt-4 block text-sm font-medium">
-                  演讲稿
-                  <textarea
-                    className="mt-1 min-h-32 w-full rounded-lg border border-stone-300 px-3 py-2"
-                    value={current.notes}
-                    onChange={(e) => updatePage({ notes: e.target.value })}
-                  />
-                </label>
-              </div>
+                  <label className="mt-4 block text-sm font-medium">
+                    受众
+                    <input
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                      value={audience}
+                      onChange={(e) => setAudience(e.target.value)}
+                      placeholder="例如：市政交通部门"
+                    />
+                  </label>
+
+                  <label className="mt-4 block text-sm font-medium">
+                    页数（6 到 10，默认 8）
+                    <input
+                      type="number"
+                      min="6"
+                      max="10"
+                      className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                      value={pageCount}
+                      onChange={(e) => setPageCount(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="mt-4 block text-sm font-medium">
+                    补充文字（可选）
+                    <textarea
+                      className="mt-1 min-h-28 w-full rounded-lg border border-stone-300 px-3 py-2"
+                      value={extra}
+                      onChange={(e) => setExtra(e.target.value)}
+                      placeholder="可粘贴背景、数据或希望强调的观点"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={!canGenerateOutline}
+                    className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-white disabled:opacity-50"
+                  >
+                    {busy || "生成大纲"}
+                  </button>
+                </form>
+              ) : null}
+
+              {createStep === "outline" ? (
+                <section className="rounded-2xl bg-white p-6 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-semibold">确认大纲</h2>
+                      <p className="text-sm text-stone-500">可改每页标题。生成整份后，改文字不会再次调用模型。</p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                        onClick={() => setCreateStep("form")}
+                      >
+                        返回修改信息
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busy) || !hasOutline}
+                        className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+                        onClick={onCreateDeck}
+                      >
+                        {busy || "生成全部页面"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {hasOutline ? (
+                    <ol className="mt-5 space-y-3">
+                      {outline.map((item, index) => (
+                        <li key={index} className="rounded-xl border border-stone-200 p-3">
+                          <p className="text-xs text-stone-500">
+                            第 {index + 1} 页{index === 0 ? " · 标题页" : ""}
+                            {item.intent ? ` · ${item.intent}` : ""}
+                          </p>
+                          <input
+                            className="mt-2 w-full rounded-lg border border-stone-300 px-3 py-2"
+                            value={item.title}
+                            onChange={(e) => updateOutlineTitle(index, e.target.value)}
+                          />
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="mt-6 text-sm text-stone-500">请先填写信息并生成大纲。</p>
+                  )}
+                </section>
+              ) : null}
+
+              {createStep === "slides" && current ? (
+                <section className="grid gap-4 xl:grid-cols-[200px_minmax(0,1fr)]">
+                  <aside className="rounded-2xl bg-white p-3 shadow-sm">
+                    <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">页面</p>
+                    <div className="flex flex-col gap-1">
+                      {pages.map((page, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          onClick={() => setActive(index)}
+                          className={`rounded-lg px-3 py-2 text-left text-sm ${
+                            index === active ? "bg-stone-900 text-white" : "hover:bg-stone-100"
+                          }`}
+                        >
+                          <span className="block text-xs opacity-70">第 {index + 1} 页</span>
+                          {page.title}
+                        </button>
+                      ))}
+                    </div>
+                  </aside>
+
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                        onClick={() => setCreateStep("outline")}
+                      >
+                        返回大纲
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-lg bg-stone-900 px-3 py-2 text-sm text-white"
+                        onClick={enterPresent}
+                      >
+                        全屏预览
+                      </button>
+                    </div>
+
+                    <SlideCanvas page={current} index={active} audience={brief.audience} />
+
+                    <div className="rounded-2xl bg-white p-4 shadow-sm">
+                      <label className="block text-sm font-medium">
+                        标题
+                        <input
+                          className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                          value={current.title}
+                          onChange={(e) => updatePage({ title: e.target.value })}
+                        />
+                      </label>
+
+                      <div className="mt-4 space-y-2">
+                        <p className="text-sm font-medium">要点</p>
+                        {current.bullets.map((bullet, bulletIndex) => (
+                          <input
+                            key={bulletIndex}
+                            className="w-full rounded-lg border border-stone-300 px-3 py-2"
+                            value={bullet}
+                            onChange={(e) => updateBullet(bulletIndex, e.target.value)}
+                          />
+                        ))}
+                      </div>
+
+                      <label className="mt-4 block text-sm font-medium">
+                        演讲稿
+                        <textarea
+                          className="mt-1 min-h-32 w-full rounded-lg border border-stone-300 px-3 py-2"
+                          value={current.notes}
+                          onChange={(e) => updatePage({ notes: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </section>
+              ) : null}
+
+              {createStep === "slides" && !current ? (
+                <section className="rounded-2xl bg-white p-6 shadow-sm">
+                  <p className="text-sm text-stone-500">请先生成全部页面。</p>
+                </section>
+              ) : null}
+
+              {createStep === "download" ? (
+                <section className="rounded-2xl bg-white p-6 shadow-sm">
+                  <h2 className="text-lg font-semibold">下载</h2>
+                  {hasPages ? (
+                    <>
+                      <p className="mt-1 text-sm text-stone-500">
+                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。PPTX 会写入各页演讲稿备注。
+                      </p>
+                      <div className="mt-6 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                          onClick={() => downloadPptx({ topic: brief.topic, audience: brief.audience, pages })}
+                        >
+                          下载 PPTX
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm"
+                          onClick={() => downloadSpeakerNotes({ topic: brief.topic, pages })}
+                        >
+                          下载演讲稿
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm"
+                          onClick={() => setCreateStep("slides")}
+                        >
+                          返回幻灯片
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-3 text-sm text-stone-500">请先生成幻灯片后再下载。</p>
+                  )}
+                </section>
+              ) : null}
             </div>
-          </section>
-        ) : null}
+          </div>
+        )}
       </main>
 
-      {presenting ? (
+      {presenting && current ? (
         <PresentOverlay
           pages={pages}
           index={active}
