@@ -26,6 +26,10 @@ function formatTime(value) {
   return date.toLocaleString("zh-CN", { hour12: false });
 }
 
+function outlineReady(outline) {
+  return outline.length > 0 && outline.every((item) => String(item.title || "").trim());
+}
+
 export default function App() {
   const [view, setView] = useState(VIEWS.CREATE);
   const [createStep, setCreateStep] = useState("form");
@@ -38,6 +42,7 @@ export default function App() {
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [failedKind, setFailedKind] = useState("");
   const [provider, setProvider] = useState("mock");
   const [presenting, setPresenting] = useState(false);
   const [works, setWorks] = useState(() => loadWorks());
@@ -48,9 +53,11 @@ export default function App() {
   }, []);
 
   const current = pages[active];
-  const canGenerateOutline = topic.trim().length > 0 && !busy;
+  const generating = Boolean(busy);
+  const canGenerateOutline = topic.trim().length > 0 && !generating;
   const hasOutline = outline.length > 0;
   const hasPages = pages.length > 0;
+  const canGenerateDeck = outlineReady(outline) && !generating;
 
   const brief = useMemo(
     () => ({
@@ -107,33 +114,45 @@ export default function App() {
     setCurrentWorkId("");
     setCreateStep("form");
     setError("");
+    setFailedKind("");
+    setBusy("");
   }
 
   async function onCreateOutline(event) {
-    event.preventDefault();
+    event?.preventDefault?.();
     if (!brief.topic) {
       setError("请填写主题。");
+      setFailedKind("");
       return;
     }
     setError("");
+    setFailedKind("");
     setBusy("正在生成大纲…");
+    setView(VIEWS.CREATE);
+    setCreateStep("form");
     try {
       const next = await generateOutline(brief);
       setOutline(next);
       setPages([]);
       setActive(0);
       setCreateStep("outline");
-      setView(VIEWS.CREATE);
     } catch (err) {
       setError(err.message || "大纲生成失败。");
+      setFailedKind("outline");
     } finally {
       setBusy("");
     }
   }
 
   async function onCreateDeck() {
+    if (!outlineReady(outline)) {
+      setError("请先补全每一页的大纲标题。");
+      return;
+    }
     setError("");
+    setFailedKind("");
     setBusy("正在生成全部页面…");
+    setCreateStep("outline");
     try {
       const next = await generateDeck({ ...brief, outline });
       const workId = currentWorkId || createWorkId();
@@ -155,13 +174,14 @@ export default function App() {
       setCreateStep("slides");
     } catch (err) {
       setError(err.message || "整份生成失败。");
+      setFailedKind("deck");
     } finally {
       setBusy("");
     }
   }
 
-  function updateOutlineTitle(index, title) {
-    setOutline((prev) => prev.map((item, i) => (i === index ? { ...item, title } : item)));
+  function updateOutlineItem(index, patch) {
+    setOutline((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   }
 
   function updatePage(patch) {
@@ -184,6 +204,7 @@ export default function App() {
     setActive(0);
     setCurrentWorkId(work.id);
     setError("");
+    setFailedKind("");
     setView(VIEWS.CREATE);
     setCreateStep(Array.isArray(work.pages) && work.pages.length > 0 ? "slides" : "outline");
   }
@@ -249,9 +270,35 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-5 py-6">
+        {generating ? (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {busy}完成后会自动进入下一步。
+          </div>
+        ) : null}
+
         {error ? (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {error}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <p>{error}</p>
+            {failedKind === "outline" ? (
+              <button
+                type="button"
+                className="rounded-lg bg-stone-900 px-3 py-1.5 text-white"
+                onClick={() => onCreateOutline()}
+                disabled={generating}
+              >
+                重试生成大纲
+              </button>
+            ) : null}
+            {failedKind === "deck" ? (
+              <button
+                type="button"
+                className="rounded-lg bg-stone-900 px-3 py-1.5 text-white"
+                onClick={onCreateDeck}
+                disabled={generating}
+              >
+                重试生成全部页面
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -317,7 +364,7 @@ export default function App() {
               <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">AI 创建</p>
               <div className="flex flex-col gap-1">
                 {CREATE_STEPS.map((step) => {
-                  const enabled = stepEnabled(step.id);
+                  const enabled = stepEnabled(step.id) && !generating;
                   const selected = createStep === step.id;
                   return (
                     <button
@@ -342,6 +389,7 @@ export default function App() {
                 <button
                   type="button"
                   className="mt-4 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  disabled={generating}
                   onClick={() => {
                     resetDraft();
                     setCreateStep("form");
@@ -366,6 +414,7 @@ export default function App() {
                       onChange={(e) => setTopic(e.target.value)}
                       placeholder="例如：城市夜间公共交通优化"
                       required
+                      disabled={generating}
                     />
                   </label>
 
@@ -376,6 +425,7 @@ export default function App() {
                       value={audience}
                       onChange={(e) => setAudience(e.target.value)}
                       placeholder="例如：市政交通部门"
+                      disabled={generating}
                     />
                   </label>
 
@@ -388,6 +438,7 @@ export default function App() {
                       className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
                       value={pageCount}
                       onChange={(e) => setPageCount(e.target.value)}
+                      disabled={generating}
                     />
                   </label>
 
@@ -398,6 +449,7 @@ export default function App() {
                       value={extra}
                       onChange={(e) => setExtra(e.target.value)}
                       placeholder="可粘贴背景、数据或希望强调的观点"
+                      disabled={generating}
                     />
                   </label>
 
@@ -406,7 +458,7 @@ export default function App() {
                     disabled={!canGenerateOutline}
                     className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-white disabled:opacity-50"
                   >
-                    {busy || "生成大纲"}
+                    {busy || (failedKind === "outline" ? "重试生成大纲" : "生成大纲")}
                   </button>
                 </form>
               ) : null}
@@ -416,23 +468,32 @@ export default function App() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-semibold">确认大纲</h2>
-                      <p className="text-sm text-stone-500">可改每页标题。生成整份后，改文字不会再次调用模型。</p>
+                      <p className="text-sm text-stone-500">可改每页标题和意图。生成整份后，改文字不会再次调用模型。</p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                        onClick={() => onCreateOutline()}
+                        disabled={generating || !brief.topic}
+                      >
+                        重新生成大纲
+                      </button>
                       <button
                         type="button"
                         className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
                         onClick={() => setCreateStep("form")}
+                        disabled={generating}
                       >
                         返回修改信息
                       </button>
                       <button
                         type="button"
-                        disabled={Boolean(busy) || !hasOutline}
+                        disabled={!canGenerateDeck}
                         className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-50"
                         onClick={onCreateDeck}
                       >
-                        {busy || "生成全部页面"}
+                        {busy || (failedKind === "deck" ? "重试生成全部页面" : hasPages ? "按当前大纲重新生成" : "生成全部页面")}
                       </button>
                     </div>
                   </div>
@@ -443,18 +504,39 @@ export default function App() {
                         <li key={index} className="rounded-xl border border-stone-200 p-3">
                           <p className="text-xs text-stone-500">
                             第 {index + 1} 页{index === 0 ? " · 标题页" : ""}
-                            {item.intent ? ` · ${item.intent}` : ""}
                           </p>
-                          <input
-                            className="mt-2 w-full rounded-lg border border-stone-300 px-3 py-2"
-                            value={item.title}
-                            onChange={(e) => updateOutlineTitle(index, e.target.value)}
-                          />
+                          <label className="mt-2 block text-sm font-medium">
+                            标题
+                            <input
+                              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                              value={item.title}
+                              onChange={(e) => updateOutlineItem(index, { title: e.target.value })}
+                              disabled={generating}
+                            />
+                          </label>
+                          <label className="mt-2 block text-sm font-medium">
+                            本页意图
+                            <input
+                              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                              value={item.intent || ""}
+                              onChange={(e) => updateOutlineItem(index, { intent: e.target.value })}
+                              disabled={generating}
+                            />
+                          </label>
                         </li>
                       ))}
                     </ol>
                   ) : (
-                    <p className="mt-6 text-sm text-stone-500">请先填写信息并生成大纲。</p>
+                    <div className="mt-6">
+                      <p className="text-sm text-stone-500">请先填写信息并生成大纲。</p>
+                      <button
+                        type="button"
+                        className="mt-4 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                        onClick={() => setCreateStep("form")}
+                      >
+                        去填写信息
+                      </button>
+                    </div>
                   )}
                 </section>
               ) : null}
@@ -495,6 +577,13 @@ export default function App() {
                         onClick={enterPresent}
                       >
                         全屏预览
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                        onClick={() => setCreateStep("download")}
+                      >
+                        去下载
                       </button>
                     </div>
 
@@ -538,6 +627,15 @@ export default function App() {
               {createStep === "slides" && !current ? (
                 <section className="rounded-2xl bg-white p-6 shadow-sm">
                   <p className="text-sm text-stone-500">请先生成全部页面。</p>
+                  {hasOutline ? (
+                    <button
+                      type="button"
+                      className="mt-4 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                      onClick={() => setCreateStep("outline")}
+                    >
+                      返回大纲
+                    </button>
+                  ) : null}
                 </section>
               ) : null}
 
@@ -547,7 +645,7 @@ export default function App() {
                   {hasPages ? (
                     <>
                       <p className="mt-1 text-sm text-stone-500">
-                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。PPTX 会写入各页演讲稿备注。
+                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。请先核对整份内容，再下载。PPTX 会写入各页演讲稿备注。
                       </p>
                       <div className="mt-6 flex flex-wrap gap-2">
                         <button
@@ -572,6 +670,26 @@ export default function App() {
                           返回幻灯片
                         </button>
                       </div>
+
+                      <ol className="mt-6 space-y-5">
+                        {pages.map((page, index) => (
+                          <li key={index} className="rounded-2xl border border-stone-200 p-4">
+                            <p className="text-xs tracking-wide text-stone-500">第 {index + 1} 页</p>
+                            <h3 className="mt-1 text-base font-semibold">{page.title}</h3>
+                            <div className="mt-3 max-w-3xl">
+                              <SlideCanvas page={page} index={index} audience={brief.audience} />
+                            </div>
+                            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-stone-700">
+                              {(page.bullets || []).map((bullet, bulletIndex) => (
+                                <li key={bulletIndex}>{bullet}</li>
+                              ))}
+                            </ul>
+                            <p className="mt-3 whitespace-pre-wrap text-sm text-stone-600">
+                              演讲稿：{page.notes || "（无）"}
+                            </p>
+                          </li>
+                        ))}
+                      </ol>
                     </>
                   ) : (
                     <p className="mt-3 text-sm text-stone-500">请先生成幻灯片后再下载。</p>

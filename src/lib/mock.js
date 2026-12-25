@@ -92,7 +92,8 @@ function pageBullets(index, total, topic, audience, extra, title) {
 
 function pageNotes(index, total, topic, audience, extra, title) {
   const who = audience || "听众";
-  const extraSentence = extra ? `补充背景是：${extra}。` : "";
+  const extraText = extra.replace(/[。.!！？?]+$/u, "");
+  const extraSentence = extraText ? `补充背景是：${extraText}。` : "";
 
   if (index === 0) {
     return `各位好。今天围绕「${topic}」做一次简短说明，对象是${who}。${extraSentence}我会先交代结构，再按页展开，最后留下需要当场确认的事项。`;
@@ -105,8 +106,19 @@ function pageNotes(index, total, topic, audience, extra, title) {
   return `这一页讲「${title}」。先给出本页结论，再按屏幕上的要点展开。面向${who}时，尽量用具体场景说明，不停留在口号。${extraSentence}讲完后稍作停顿，确认大家是否跟上。`;
 }
 
+function maybeFailOnce(kind) {
+  if (!import.meta.env.DEV) return;
+  const fail = new URLSearchParams(window.location.search).get("fail");
+  if (fail !== kind && fail !== "1") return;
+  const key = `ai-ppt-fail-${kind}`;
+  if (sessionStorage.getItem(key)) return;
+  sessionStorage.setItem(key, "1");
+  throw new Error(kind === "outline" ? "大纲生成失败，请重试。" : "整份生成失败，请重试。");
+}
+
 export async function mockComplete({ kind, topic, audience, extra, pageCount, outline }) {
-  await wait(kind === "outline" ? 450 : 700);
+  await wait(kind === "outline" ? 900 : 1400);
+  maybeFailOnce(kind);
 
   if (kind === "outline") {
     const titles = outlineTitles(topic, audience, pageCount);

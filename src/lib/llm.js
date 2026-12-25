@@ -2,7 +2,7 @@ import { connectAnnaRuntime, getAnnaRuntime, hasAnnaLlm } from "./anna.js";
 import { extractJson, normalizeBullets } from "./json.js";
 import { mockComplete } from "./mock.js";
 
-// 调用点：本地无 Anna 运行时走 mock；接入宿主后改为 anna.llm.complete。
+// 调用点：Anna 运行时走平台模型；没有运行时时走本地 mock。不读取、不携带任何外部模型 Key。
 export const LLM_MODE = {
   AUTO: "auto",
   MOCK: "mock",
@@ -50,27 +50,110 @@ function deckPrompt({ topic, audience, extra, outline }) {
   ].join("\n");
 }
 
-async function annaComplete(userText) {
-  const anna = getAnnaRuntime();
-  if (!anna?.llm?.complete) {
-    throw new Error("当前环境没有 anna.llm.complete。");
+function llmErrorMessage(error) {
+  const code = error?.code || error?.error?.code || "";
+  if (code === "quota_exceeded" || code === "APP_QUOTA_EXCEEDED") {
+    return "额度不足，请稍后重试。";
+  }
+  if (code === "not_implemented" || code === "llm_disabled") {
+    return "当前宿主未提供模型能力。";
+  }
+  return error?.message || error?.error?.message || "模型调用失败。";
+}
+
+function unwrapReply(reply) {
+  if (!reply) {
+    throw new Error("模型没有返回结果。");
+  }
+  if (reply.ok === false) {
+    const wrapped = new Error(reply.error?.message || "模型调用失败。");
+    wrapped.code = reply.error?.code;
+    throw wrapped;
+  }
+  if (reply.ok === true && reply.result) return reply.result;
+  return reply;
+}
+
+function replyText(reply) {
+  const content = reply?.content;
+  if (typeof content === "string") return content;
+  if (typeof content?.text === "string") return content.text;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => (typeof block === "string" ? block : block?.text || ""))
+      .join("");
+  }
+  if (typeof reply?.text === "string") return reply.text;
+  return "";
+}
+
+function completeRequest(userText, maxTokens) {
+  return {
+    messages: [{ role: "user", content: { type: "text", text: userText } }],
+    maxTokens,
+    temperature: 0.4,
+    thinking: false,
+    systemPrompt: "你只返回合法 JSON 对象，字段名使用英文。",
+  };
+}
+
+async function readLlmStream(stream) {
+  let text = "";
+  let terminal = null;
+
+  for await (const frame of stream) {
+    if (!frame) continue;
+    if (frame.event === "model_token" && frame.text) text += frame.text;
+    if (typeof frame === "string") text += frame;
+    if (frame.event === "complete" || frame.role === "assistant") {
+      terminal = frame;
+    }
   }
 
-  const reply = await anna.llm.complete({
-    messages: [{ role: "user", content: userText }],
-    maxTokens: 4096,
-    temperature: 0.4,
-    systemPrompt: "你只返回合法 JSON 对象，字段名使用英文。",
-  });
+  if (terminal) return unwrapReply(terminal);
+  return { content: { type: "text", text }, stopReason: "endTurn" };
+}
 
-  return extractJson(reply?.content?.text || "");
+async function annaComplete(userText, { maxTokens, preferStream = false } = {}) {
+  const anna = getAnnaRuntime();
+  const request = completeRequest(userText, maxTokens);
+
+  try {
+    let reply = null;
+
+    if (preferStream && typeof anna?.llm?.stream === "function") {
+      try {
+        reply = await readLlmStream(await anna.llm.stream(request));
+      } catch (streamError) {
+        if (typeof anna?.llm?.complete !== "function") throw streamError;
+        reply = unwrapReply(await anna.llm.complete(request));
+      }
+    } else if (typeof anna?.llm?.complete === "function") {
+      reply = unwrapReply(await anna.llm.complete(request));
+      if (reply?.stopReason === "maxTokens" && typeof anna?.llm?.stream === "function") {
+        reply = await readLlmStream(await anna.llm.stream(request));
+      }
+    } else if (typeof anna?.llm?.stream === "function") {
+      reply = await readLlmStream(await anna.llm.stream(request));
+    } else {
+      throw new Error("当前环境没有 anna.llm.complete。");
+    }
+
+    if (reply?.stopReason === "maxTokens") {
+      throw new Error("模型输出被截断，请重试。");
+    }
+
+    return extractJson(replyText(reply));
+  } catch (error) {
+    throw new Error(llmErrorMessage(error));
+  }
 }
 
 export async function generateOutline(input) {
   const provider = await resolveActiveProvider();
   const raw =
     provider === "anna"
-      ? await annaComplete(outlinePrompt(input))
+      ? await annaComplete(outlinePrompt(input), { maxTokens: 2048 })
       : await mockComplete({ ...input, kind: "outline" });
 
   const pages = Array.isArray(raw.pages) ? raw.pages : [];
@@ -88,7 +171,7 @@ export async function generateDeck(input) {
   const provider = await resolveActiveProvider();
   const raw =
     provider === "anna"
-      ? await annaComplete(deckPrompt(input))
+      ? await annaComplete(deckPrompt(input), { maxTokens: 8192, preferStream: true })
       : await mockComplete({ ...input, kind: "deck" });
 
   const pages = Array.isArray(raw.pages) ? raw.pages : [];
