@@ -153,7 +153,7 @@ export async function generateOutline(input) {
   const provider = await resolveActiveProvider();
   const raw =
     provider === "anna"
-      ? await annaComplete(outlinePrompt(input), { maxTokens: 2048 })
+      ? await annaComplete(outlinePrompt(input), { maxTokens: Math.max(2048, (input.pageCount || 8) * 120) })
       : await mockComplete({ ...input, kind: "outline" });
 
   const pages = Array.isArray(raw.pages) ? raw.pages : [];

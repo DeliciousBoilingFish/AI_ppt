@@ -15,7 +15,7 @@ import {
   insertTextBox,
   updateBox,
 } from "./lib/slideBoxes.js";
-import { createWorkId, loadWorks, saveWork } from "./lib/works.js";
+import { createWorkId, deleteWork, loadWorks, saveWork } from "./lib/works.js";
 
 const VIEWS = {
   WORKS: "works",
@@ -239,6 +239,36 @@ export default function App() {
 
   function goPage(nextIndex) {
     setActive(Math.min(pages.length - 1, Math.max(0, nextIndex)));
+    setSelectedBoxId("");
+  }
+
+  function removeWork(work, event) {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    const name = work.topic || "未命名作品";
+    if (!window.confirm(`确定删除「${name}」？删除后无法恢复。`)) return;
+    const next = deleteWork(work.id);
+    setWorks(next);
+    if (currentWorkId === work.id) {
+      resetDraft();
+      setView(VIEWS.WORKS);
+    }
+  }
+
+  function deletePage(index, event) {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (pages.length <= 1) return;
+    const nextPages = pages.filter((_, i) => i !== index).map((page, i) => ensurePageBoxes(page, i));
+    const nextOutline =
+      outline.length === pages.length ? outline.filter((_, i) => i !== index) : outline;
+    let nextActive = active;
+    if (index < active) nextActive = active - 1;
+    else if (index === active) nextActive = Math.min(index, nextPages.length - 1);
+    setPages(nextPages);
+    setOutline(nextOutline);
+    setPageCount(nextPages.length);
+    setActive(nextActive);
     setSelectedBoxId("");
   }
 
@@ -575,10 +605,10 @@ export default function App() {
             ) : (
               <ul className="grid gap-3 md:grid-cols-2">
                 {works.map((work) => (
-                  <li key={work.id}>
+                  <li key={work.id} className="relative">
                     <button
                       type="button"
-                      className="w-full rounded-2xl border border-stone-200 bg-white p-5 text-left shadow-sm hover:border-[#c4a46a]"
+                      className="w-full rounded-2xl border border-stone-200 bg-white p-5 pr-20 text-left shadow-sm hover:border-[#c4a46a]"
                       onClick={() => openWork(work)}
                     >
                       <p className="text-xs tracking-[0.16em] text-[#c4a46a]">作品</p>
@@ -588,6 +618,14 @@ export default function App() {
                         {work.pages?.length ? ` · ${work.pages.length} 页` : ""}
                       </p>
                       <p className="mt-3 text-xs text-stone-400">{formatTime(work.updatedAt || work.createdAt)}</p>
+                    </button>
+                    <button
+                      type="button"
+                      className="work-delete"
+                      aria-label={`删除作品 ${work.topic || "未命名作品"}`}
+                      onClick={(event) => removeWork(work, event)}
+                    >
+                      删除
                     </button>
                   </li>
                 ))}
@@ -625,11 +663,9 @@ export default function App() {
                   </label>
 
                   <label className="mt-4 block text-sm font-medium">
-                    页数（6 到 10，默认 8）
+                    页数（推荐 8）
                     <input
                       type="number"
-                      min="6"
-                      max="10"
                       className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
                       value={pageCount}
                       onChange={(e) => setPageCount(e.target.value)}
@@ -741,16 +777,26 @@ export default function App() {
                   <aside className="slide-thumbs-shell" aria-label="幻灯片缩略图">
                     <div className="slide-thumbs" id="slide-thumbs" ref={thumbsRef} onScroll={syncThumbBar} tabIndex={0}>
                       {pages.map((page, index) => (
-                        <button
-                          key={index}
-                          type="button"
-                          className={`slide-thumb${index === active ? " is-active" : ""}`}
-                          aria-label={`第 ${index + 1} 页 ${page.title}`}
-                          aria-current={index === active ? "page" : undefined}
-                          onClick={() => goPage(index)}
-                        >
-                          <SlideCanvas page={page} index={index} audience={brief.audience} compact />
-                        </button>
+                        <div key={index} className="slide-thumb-item">
+                          <button
+                            type="button"
+                            className={`slide-thumb${index === active ? " is-active" : ""}`}
+                            aria-label={`第 ${index + 1} 页 ${page.title}`}
+                            aria-current={index === active ? "page" : undefined}
+                            onClick={() => goPage(index)}
+                          >
+                            <SlideCanvas page={page} index={index} audience={brief.audience} compact />
+                          </button>
+                          <button
+                            type="button"
+                            className="slide-thumb-delete"
+                            aria-label={`删除第 ${index + 1} 页`}
+                            disabled={pages.length <= 1}
+                            onClick={(event) => deletePage(index, event)}
+                          >
+                            删除
+                          </button>
+                        </div>
                       ))}
                     </div>
                     {thumbBar.visible ? (
