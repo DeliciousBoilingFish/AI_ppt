@@ -699,12 +699,14 @@ export default function App() {
               ) : null}
 
               {createStep === "download" ? (
-                <section className="rounded-2xl bg-white p-6 shadow-sm">
-                  <h2 className="text-lg font-semibold">下载</h2>
+                <section className="mx-auto max-w-xl rounded-2xl bg-white p-6 shadow-sm">
+                  <p className="text-xs tracking-[0.16em] text-[#c4a46a]">下载</p>
                   {hasPages ? (
                     <>
-                      <p className="mt-1 text-sm text-stone-500">
-                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。请先核对整份内容，再下载。已上传的图片会写入 PPTX。
+                      <h2 className="mt-2 text-xl font-semibold">{brief.topic || "演示文稿"}</h2>
+                      <p className="mt-2 text-sm text-stone-500">
+                        {brief.audience ? `面向 ${brief.audience}` : "未指定受众"}
+                        {` · ${pages.length} 页`}
                       </p>
                       <div className="mt-6 flex flex-wrap gap-2">
                         <button
@@ -722,23 +724,6 @@ export default function App() {
                           返回幻灯片
                         </button>
                       </div>
-
-                      <ol className="mt-6 space-y-5">
-                        {pages.map((page, index) => (
-                          <li key={index} className="rounded-2xl border border-stone-200 p-4">
-                            <p className="text-xs tracking-wide text-stone-500">第 {index + 1} 页</p>
-                            <h3 className="mt-1 text-base font-semibold">{page.title}</h3>
-                            <div className="mt-3">
-                              <SlideCanvas page={page} index={index} audience={brief.audience} />
-                            </div>
-                            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-stone-700">
-                              {(page.bullets || []).map((bullet, bulletIndex) => (
-                                <li key={bulletIndex}>{bullet}</li>
-                              ))}
-                            </ul>
-                          </li>
-                        ))}
-                      </ol>
                     </>
                   ) : (
                     <p className="mt-3 text-sm text-stone-500">请先生成幻灯片后再下载。</p>
