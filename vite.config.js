@@ -8,7 +8,13 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     watch: {
-      ignored: ["**/bundle/**", "**/dist/**"],
+      ignored: ["**/bundle/**", "**/dist/**", "**/backend/data/**"],
+    },
+    proxy: {
+      "/api": {
+        target: process.env.AI_PPT_API_ORIGIN || "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
     },
   },
   optimizeDeps: {
