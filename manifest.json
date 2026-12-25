@@ -1,0 +1,22 @@
+{
+  "schema": 4,
+  "required_executas": [],
+  "ui": {
+    "bundle": {
+      "format": "static-spa",
+      "entry": "index.html"
+    },
+    "views": [
+      {
+        "name": "main",
+        "title": "AI 演示文稿",
+        "default": true,
+        "min_size": { "w": 720, "h": 520 },
+        "default_size": { "w": 1180, "h": 760 },
+        "max_size": { "w": 1920, "h": 1200 },
+        "single_instance": true
+      }
+    ],
+    "browser_permissions": ["fullscreen"]
+  }
+}
