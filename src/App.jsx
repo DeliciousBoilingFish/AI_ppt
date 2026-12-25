@@ -58,6 +58,7 @@ export default function App() {
   const createMenuRef = useRef(null);
   const thumbsRef = useRef(null);
   const [thumbBar, setThumbBar] = useState({ visible: false, top: 0, height: 48 });
+  const [showing, setShowing] = useState(false);
 
   useEffect(() => {
     connectAnnaRuntime().then(() => resolveActiveProvider().then(setProvider));
@@ -149,6 +150,7 @@ export default function App() {
     setError("");
     setFailedKind("");
     setBusy("");
+    setShowing(false);
   }
 
   async function onCreateOutline(event) {
@@ -262,11 +264,28 @@ export default function App() {
     setFailedKind("");
     setView(VIEWS.CREATE);
     setCreateStep(Array.isArray(work.pages) && work.pages.length > 0 ? "slides" : "outline");
+    setShowing(false);
   }
 
   useEffect(() => {
     if (view !== VIEWS.CREATE || createStep !== "slides" || pages.length === 0) return undefined;
     function onKey(event) {
+      if (showing) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setShowing(false);
+          return;
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          setActive((index) => Math.min(pages.length - 1, index + 1));
+        }
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          setActive((index) => Math.max(0, index - 1));
+        }
+        return;
+      }
       const target = event.target;
       if (target && (target.isContentEditable || target.closest?.("[contenteditable='true']"))) return;
       if (event.key === "ArrowRight") {
@@ -280,7 +299,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, createStep, pages.length]);
+  }, [view, createStep, pages.length, showing]);
 
   return (
     <div
@@ -306,6 +325,7 @@ export default function App() {
                 setView(VIEWS.WORKS);
                 setCreateMenuOpen(false);
                 setError("");
+                setShowing(false);
               }}
             >
               我的作品
@@ -632,13 +652,24 @@ export default function App() {
                     >
                       ‹
                     </button>
-                    <SlideCanvas
-                      page={current}
-                      index={active}
-                      audience={brief.audience}
-                      editable
-                      onChange={updatePage}
-                    />
+                    <div className="slide-stage-main">
+                      <div className="slide-stage-actions">
+                        <button
+                          type="button"
+                          className="slide-show-btn"
+                          onClick={() => setShowing(true)}
+                        >
+                          放映
+                        </button>
+                      </div>
+                      <SlideCanvas
+                        page={current}
+                        index={active}
+                        audience={brief.audience}
+                        editable
+                        onChange={updatePage}
+                      />
+                    </div>
                     <button
                       type="button"
                       className="slide-arrow"
@@ -717,6 +748,40 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {showing && current ? (
+        <div className="slide-show" role="dialog" aria-label="幻灯片放映">
+          <button type="button" className="slide-show-exit" onClick={() => setShowing(false)}>
+            退出放映
+          </button>
+          <button
+            type="button"
+            className="slide-arrow slide-show-arrow"
+            aria-label="上一页"
+            disabled={active === 0}
+            onClick={() => goPage(active - 1)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="slide-show-hit"
+            aria-label="下一页"
+            onClick={() => goPage(Math.min(pages.length - 1, active + 1))}
+          >
+            <SlideCanvas page={current} index={active} audience={brief.audience} />
+          </button>
+          <button
+            type="button"
+            className="slide-arrow slide-show-arrow"
+            aria-label="下一页"
+            disabled={active === pages.length - 1}
+            onClick={() => goPage(active + 1)}
+          >
+            ›
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
