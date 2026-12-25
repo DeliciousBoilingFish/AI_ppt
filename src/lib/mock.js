@@ -90,20 +90,21 @@ function pageBullets(index, total, topic, audience, extra, title) {
   return banks[Math.min(index - 1, banks.length - 1)];
 }
 
-function pageNotes(index, total, topic, audience, extra, title) {
-  const who = audience || "听众";
-  const extraText = extra.replace(/[。.!！？?]+$/u, "");
-  const extraSentence = extraText ? `补充背景是：${extraText}。` : "";
-
-  if (index === 0) {
-    return `各位好。今天围绕「${topic}」做一次简短说明，对象是${who}。${extraSentence}我会先交代结构，再按页展开，最后留下需要当场确认的事项。`;
-  }
-
-  if (index === total - 1) {
-    return `最后收束到「${title}」。请${who}记住三件事：先处理最痛的缺口，用试点验证效果，并明确下一步责任人。${extraSentence}如果没有异议，我们就按这个节奏推进。`;
-  }
-
-  return `这一页讲「${title}」。先给出本页结论，再按屏幕上的要点展开。面向${who}时，尽量用具体场景说明，不停留在口号。${extraSentence}讲完后稍作停顿，确认大家是否跟上。`;
+function pageImageHint(index, total, topic, title) {
+  if (index === 0) return "";
+  const hints = [
+    "夜间公交站台与等待乘客",
+    "三组夜间客流对比图",
+    `${topic}相关的现场照片`,
+    "重点线路或站台示意图",
+    "试点推进的时间表示意",
+    "运营风险与现场处置照片",
+    `给听众看的${title}结论配图`,
+    "下一步行动清单配图",
+    "讨论现场或会议记录照片",
+  ];
+  if (index === total - 1) return hints[6];
+  return hints[Math.min(index - 1, hints.length - 1)];
 }
 
 function maybeFailOnce(kind) {
@@ -139,7 +140,8 @@ export async function mockComplete({ kind, topic, audience, extra, pageCount, ou
     pages: outline.map((item, index) => ({
       title: item.title,
       bullets: pageBullets(index, outline.length, topic, audience, extra, item.title),
-      notes: pageNotes(index, outline.length, topic, audience, extra, item.title),
+      imageHint: pageImageHint(index, outline.length, topic, item.title),
+      image: "",
     })),
   };
 }

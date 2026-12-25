@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import PresentOverlay from "./components/PresentOverlay.jsx";
 import SlideCanvas from "./components/SlideCanvas.jsx";
 import { connectAnnaRuntime } from "./lib/anna.js";
-import { downloadPptx, downloadSpeakerNotes } from "./lib/exportDeck.js";
+import { downloadPptx } from "./lib/exportDeck.js";
 import { clampPageCount } from "./lib/json.js";
 import { generateDeck, generateOutline, resolveActiveProvider } from "./lib/llm.js";
 import { createWorkId, loadWorks, saveWork } from "./lib/works.js";
@@ -30,6 +29,15 @@ function outlineReady(outline) {
   return outline.length > 0 && outline.every((item) => String(item.title || "").trim());
 }
 
+function persistablePages(pages) {
+  return pages.map((page) => ({
+    title: page.title,
+    bullets: page.bullets || [],
+    imageHint: page.imageHint || "",
+    image: page.image || "",
+  }));
+}
+
 export default function App() {
   const [view, setView] = useState(VIEWS.WORKS);
   const [createStep, setCreateStep] = useState("form");
@@ -44,7 +52,6 @@ export default function App() {
   const [error, setError] = useState("");
   const [failedKind, setFailedKind] = useState("");
   const [provider, setProvider] = useState("mock");
-  const [presenting, setPresenting] = useState(false);
   const [works, setWorks] = useState(() => loadWorks());
   const [currentWorkId, setCurrentWorkId] = useState("");
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
@@ -97,7 +104,7 @@ export default function App() {
       extra: brief.extra,
       pageCount: brief.pageCount,
       outline: nextOutline,
-      pages: nextPages,
+      pages: persistablePages(nextPages),
       createdAt: existing?.createdAt || new Date().toISOString(),
     });
     setWorks(saved);
@@ -188,12 +195,12 @@ export default function App() {
         extra: brief.extra,
         pageCount: brief.pageCount,
         outline,
-        pages: next,
+        pages: persistablePages(next),
         createdAt: existing?.createdAt || new Date().toISOString(),
       });
       setCurrentWorkId(workId);
       setWorks(saved);
-      setPages(next);
+      setPages(persistablePages(next));
       setActive(0);
       setCreateStep("slides");
     } catch (err) {
@@ -212,10 +219,8 @@ export default function App() {
     setPages((prev) => prev.map((page, i) => (i === active ? { ...page, ...patch } : page)));
   }
 
-  function updateBullet(bulletIndex, value) {
-    const bullets = [...(current?.bullets || [])];
-    bullets[bulletIndex] = value;
-    updatePage({ bullets });
+  function goPage(nextIndex) {
+    setActive(Math.min(pages.length - 1, Math.max(0, nextIndex)));
   }
 
   function openWork(work) {
@@ -224,7 +229,7 @@ export default function App() {
     setPageCount(work.pageCount || 8);
     setExtra(work.extra || "");
     setOutline(Array.isArray(work.outline) ? work.outline : []);
-    setPages(Array.isArray(work.pages) ? work.pages : []);
+    setPages(Array.isArray(work.pages) ? persistablePages(work.pages) : []);
     setActive(0);
     setCurrentWorkId(work.id);
     setError("");
@@ -233,25 +238,23 @@ export default function App() {
     setCreateStep(Array.isArray(work.pages) && work.pages.length > 0 ? "slides" : "outline");
   }
 
-  async function enterPresent() {
-    setPresenting(true);
-    try {
-      await document.documentElement.requestFullscreen?.();
-    } catch {
-      // 宿主未授予全屏权限时，仍使用铺满窗口的预览层。
-    }
-  }
-
-  async function exitPresent() {
-    setPresenting(false);
-    if (document.fullscreenElement) {
-      try {
-        await document.exitFullscreen();
-      } catch {
-        // ignore
+  useEffect(() => {
+    if (view !== VIEWS.CREATE || createStep !== "slides" || pages.length === 0) return undefined;
+    function onKey(event) {
+      const target = event.target;
+      if (target && (target.isContentEditable || target.closest?.("[contenteditable='true']"))) return;
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setActive((index) => Math.min(pages.length - 1, index + 1));
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setActive((index) => Math.max(0, index - 1));
       }
     }
-  }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, createStep, pages.length]);
 
   return (
     <div className="min-h-screen">
@@ -333,7 +336,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 py-6">
+      <main className={`mx-auto px-5 py-6 ${createStep === "slides" && view === VIEWS.CREATE ? "max-w-7xl" : "max-w-6xl"}`}>
         {generating ? (
           <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             {busy}完成后会自动进入下一步。
@@ -559,89 +562,48 @@ export default function App() {
               ) : null}
 
               {createStep === "slides" && current ? (
-                <section className="grid gap-4 xl:grid-cols-[200px_minmax(0,1fr)]">
-                  <aside className="rounded-2xl bg-white p-3 shadow-sm">
-                    <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">页面</p>
-                    <div className="flex flex-col gap-1">
-                      {pages.map((page, index) => (
-                        <button
-                          key={index}
-                          type="button"
-                          onClick={() => setActive(index)}
-                          className={`rounded-lg px-3 py-2 text-left text-sm ${
-                            index === active ? "bg-stone-900 text-white" : "hover:bg-stone-100"
-                          }`}
-                        >
-                          <span className="block text-xs opacity-70">第 {index + 1} 页</span>
-                          {page.title}
-                        </button>
-                      ))}
-                    </div>
+                <section className="slide-editor">
+                  <aside className="slide-thumbs" aria-label="幻灯片缩略图">
+                    {pages.map((page, index) => (
+                      <button
+                        key={index}
+                        type="button"
+                        className={`slide-thumb${index === active ? " is-active" : ""}`}
+                        aria-label={`第 ${index + 1} 页 ${page.title}`}
+                        aria-current={index === active ? "page" : undefined}
+                        onClick={() => goPage(index)}
+                      >
+                        <SlideCanvas page={page} index={index} audience={brief.audience} compact />
+                      </button>
+                    ))}
                   </aside>
 
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                        onClick={() => setCreateStep("outline")}
-                      >
-                        返回大纲
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-lg bg-stone-900 px-3 py-2 text-sm text-white"
-                        onClick={enterPresent}
-                      >
-                        全屏预览
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                        onClick={() => setCreateStep("download")}
-                      >
-                        去下载
-                      </button>
-                    </div>
-
-                    <SlideCanvas page={current} index={active} audience={brief.audience} />
-
-                    <div className="rounded-2xl bg-white p-4 shadow-sm">
-                      <label className="block text-sm font-medium">
-                        标题
-                        <input
-                          className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-                          value={current.title}
-                          onChange={(e) => updatePage({ title: e.target.value })}
-                        />
-                      </label>
-
-                      <div className="mt-4 space-y-2">
-                        <p className="text-sm font-medium">要点</p>
-                        {current.bullets.map((bullet, bulletIndex) => (
-                          <input
-                            key={bulletIndex}
-                            className="w-full rounded-lg border border-stone-300 px-3 py-2"
-                            value={bullet}
-                            onChange={(e) => updateBullet(bulletIndex, e.target.value)}
-                          />
-                        ))}
-                        {active > 0 ? (
-                          <p className="rounded-lg border border-dashed border-[#c4a46a] bg-[#f7f4ee] px-3 py-2 text-sm text-stone-500">
-                            此处可添加图片
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <label className="mt-4 block text-sm font-medium">
-                        演讲稿
-                        <textarea
-                          className="mt-1 min-h-32 w-full rounded-lg border border-stone-300 px-3 py-2"
-                          value={current.notes}
-                          onChange={(e) => updatePage({ notes: e.target.value })}
-                        />
-                      </label>
-                    </div>
+                  <div className="slide-stage">
+                    <button
+                      type="button"
+                      className="slide-arrow"
+                      aria-label="上一页"
+                      disabled={active === 0}
+                      onClick={() => goPage(active - 1)}
+                    >
+                      ‹
+                    </button>
+                    <SlideCanvas
+                      page={current}
+                      index={active}
+                      audience={brief.audience}
+                      editable
+                      onChange={updatePage}
+                    />
+                    <button
+                      type="button"
+                      className="slide-arrow"
+                      aria-label="下一页"
+                      disabled={active === pages.length - 1}
+                      onClick={() => goPage(active + 1)}
+                    >
+                      ›
+                    </button>
                   </div>
                 </section>
               ) : null}
@@ -667,7 +629,7 @@ export default function App() {
                   {hasPages ? (
                     <>
                       <p className="mt-1 text-sm text-stone-500">
-                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。请先核对整份内容，再下载。PPTX 会写入各页演讲稿备注。
+                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。请先核对整份内容，再下载。已上传的图片会写入 PPTX。
                       </p>
                       <div className="mt-6 flex flex-wrap gap-2">
                         <button
@@ -676,13 +638,6 @@ export default function App() {
                           onClick={() => downloadPptx({ topic: brief.topic, audience: brief.audience, pages })}
                         >
                           下载 PPTX
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm"
-                          onClick={() => downloadSpeakerNotes({ topic: brief.topic, pages })}
-                        >
-                          下载演讲稿
                         </button>
                         <button
                           type="button"
@@ -706,9 +661,6 @@ export default function App() {
                                 <li key={bulletIndex}>{bullet}</li>
                               ))}
                             </ul>
-                            <p className="mt-3 whitespace-pre-wrap text-sm text-stone-600">
-                              演讲稿：{page.notes || "（无）"}
-                            </p>
                           </li>
                         ))}
                       </ol>
@@ -721,16 +673,6 @@ export default function App() {
           </div>
         )}
       </main>
-
-      {presenting && current ? (
-        <PresentOverlay
-          pages={pages}
-          index={active}
-          audience={brief.audience}
-          onIndex={setActive}
-          onClose={exitPresent}
-        />
-      ) : null}
     </div>
   );
 }

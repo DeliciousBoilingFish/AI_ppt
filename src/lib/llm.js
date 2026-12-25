@@ -45,8 +45,8 @@ function deckPrompt({ topic, audience, extra, outline }) {
     `受众：${audience || "未指定"}`,
     `补充：${extra || "无"}`,
     `已确认大纲：${JSON.stringify(outline)}`,
-    '格式：{"pages":[{"title":"页标题","bullets":["要点1","要点2","要点3"],"notes":"演讲稿"}]}',
-    "pages 数量与大纲一致。每页 3 到 5 条要点。notes 是该页口头讲解，80 到 160 字。",
+    '格式：{"pages":[{"title":"页标题","bullets":["要点1","要点2","要点3"],"imageHint":"这页适合的图片"}]}',
+    "pages 数量与大纲一致。每页 3 到 5 条要点。imageHint 用一句话说明这页适合放什么图。标题页 imageHint 可为空。",
   ].join("\n");
 }
 
@@ -179,9 +179,13 @@ export async function generateDeck(input) {
     throw new Error("生成页数与大纲不一致。");
   }
 
-  return pages.map((page, index) => ({
-    title: String(page.title || input.outline[index].title).trim(),
-    bullets: normalizeBullets(page.bullets),
-    notes: String(page.notes || "").trim() || "本页演讲稿待补充。",
-  }));
+  return pages.map((page, index) => {
+    const title = String(page.title || input.outline[index].title).trim();
+    return {
+      title,
+      bullets: normalizeBullets(page.bullets),
+      imageHint: String(page.imageHint || "").trim() || (index === 0 ? "" : `适合搭配「${title}」的现场照片或示意图`),
+      image: "",
+    };
+  });
 }
