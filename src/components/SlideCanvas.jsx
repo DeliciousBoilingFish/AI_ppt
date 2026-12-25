@@ -91,7 +91,6 @@ function EditableText({
 export default function SlideCanvas({
   page,
   index,
-  audience,
   editable = false,
   compact = false,
   selectedId = "",
@@ -324,9 +323,6 @@ export default function SlideCanvas({
     >
       {isTitle ? <p className="slide-kicker slide-chrome">演示文稿</p> : null}
       <div className={`slide-rule slide-chrome${isTitle ? " slide-title-rule" : ""}`} />
-      {isTitle ? (
-        <p className="slide-sub slide-chrome">{audience ? `面向 ${audience}` : boxed.bullets[0]}</p>
-      ) : null}
 
       {boxed.boxes.map((box) => {
         const selectedBox = selected === box.id;

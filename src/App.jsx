@@ -255,9 +255,7 @@ export default function App() {
     }
   }
 
-  function deletePage(index, event) {
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
+  function deletePage(index) {
     if (pages.length <= 1) return;
     const nextPages = pages.filter((_, i) => i !== index).map((page, i) => ensurePageBoxes(page, i));
     const nextOutline =
@@ -433,10 +431,17 @@ export default function App() {
       }
       const target = event.target;
       if (target && (target.isContentEditable || target.closest?.("[contenteditable='true']"))) return;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((event.key === "Delete" || event.key === "Backspace") && selectedBoxId && current) {
         event.preventDefault();
         updatePage(deleteBox(ensurePageBoxes(current, active), selectedBoxId));
         setSelectedBoxId("");
+        return;
+      }
+      if (event.key === "Delete") {
+        event.preventDefault();
+        deletePage(active);
         return;
       }
       if (event.key === "ArrowRight") {
@@ -785,16 +790,7 @@ export default function App() {
                             aria-current={index === active ? "page" : undefined}
                             onClick={() => goPage(index)}
                           >
-                            <SlideCanvas page={page} index={index} audience={brief.audience} compact />
-                          </button>
-                          <button
-                            type="button"
-                            className="slide-thumb-delete"
-                            aria-label={`删除第 ${index + 1} 页`}
-                            disabled={pages.length <= 1}
-                            onClick={(event) => deletePage(index, event)}
-                          >
-                            删除
+                            <SlideCanvas page={page} index={index} compact />
                           </button>
                         </div>
                       ))}
@@ -851,7 +847,6 @@ export default function App() {
                       <SlideCanvas
                         page={current}
                         index={active}
-                        audience={brief.audience}
                         editable
                         selectedId={selectedBoxId}
                         onSelect={onSelectBox}
@@ -942,7 +937,7 @@ export default function App() {
             aria-label="下一页"
             onClick={() => goPage(Math.min(pages.length - 1, active + 1))}
           >
-            <SlideCanvas page={current} index={active} audience={brief.audience} />
+            <SlideCanvas page={current} index={active} />
           </button>
           <button
             type="button"
