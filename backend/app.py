@@ -14,7 +14,7 @@ from mock import generate_deck, generate_outline
 from store import delete_work, get_work, init_db, list_works, save_work
 
 HOST = os.environ.get("AI_PPT_API_HOST", "0.0.0.0")
-PORT = int(os.environ.get("AI_PPT_API_PORT", "8000"))
+PORT = int(os.environ.get("AI_PPT_API_PORT", "8765"))
 
 
 def json_bytes(payload, status=200):
@@ -125,9 +125,21 @@ class ApiHandler(BaseHTTPRequestHandler):
         return json_bytes({"error": "接口不存在。"}, 404)
 
 
+def bind_error_message(error):
+    return (
+        f"无法启动本地接口：{HOST}:{PORT} 已被占用或无法绑定（{error}）。"
+        f"默认端口是 8765。如果该端口也被占用，请设置环境变量 AI_PPT_API_PORT 后重试。"
+        "不要停止占用该端口的其他进程。"
+    )
+
+
 def main():
     init_db()
-    server = ThreadingHTTPServer((HOST, PORT), ApiHandler)
+    try:
+        server = ThreadingHTTPServer((HOST, PORT), ApiHandler)
+    except OSError as error:
+        print(bind_error_message(error), file=sys.stderr, flush=True)
+        sys.exit(1)
     print(f"本地接口已启动：http://127.0.0.1:{PORT}", flush=True)
     print("作品保存在 backend/data/works.db。生成走本地 mock，不消耗平台额度。", flush=True)
     try:
