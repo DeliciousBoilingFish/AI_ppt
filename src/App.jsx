@@ -31,7 +31,7 @@ function outlineReady(outline) {
 }
 
 export default function App() {
-  const [view, setView] = useState(VIEWS.CREATE);
+  const [view, setView] = useState(VIEWS.WORKS);
   const [createStep, setCreateStep] = useState("form");
   const [topic, setTopic] = useState("");
   const [audience, setAudience] = useState("");
