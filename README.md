@@ -1,1 +1,52 @@
-# AI_ppt
+# AI 演示文稿
+
+本地可运行的 React MVP：输入主题后先生成可改大纲，再一次生成全部页面。每页包含标题、3 到 5 条要点和演讲稿。改文字只更新本地内容，不会再次调用模型。
+
+没有 Anna 运行时时，生成走本地 mock，打开即可演示完整流程。接入 Anna 宿主后，可通过 `src/lib/llm.js` 中的调用点改走 `anna.llm.complete`。本地演示不需要登录，也不会消耗额度。
+
+## 本地运行
+
+需要 Node.js 22 或更新版本。
+
+```bash
+npm install
+npm run dev
+```
+
+浏览器打开终端里给出的本地地址。
+
+生产构建：
+
+```bash
+npm run build
+```
+
+`npm run build` 会生成静态文件，并复制到 Anna App 使用的 `bundle/`。入口是 `bundle/index.html`，脚本为外部 JS。
+
+预览构建结果：
+
+```bash
+npm run preview
+```
+
+也可以直接预览 `bundle/`：
+
+```bash
+npm run preview:bundle
+```
+
+## 演示流程
+
+1. 填写主题（必填）、受众、页数（默认 8，范围 6 到 10）和可选补充文字。
+2. 生成大纲，按需修改各页标题。
+3. 一次生成全部页面。
+4. 左侧切换页面，右侧查看 16:9 幻灯片并修改标题、要点和演讲稿。
+5. 全屏预览。
+6. 下载 PPTX（演讲稿写入备注）和演讲稿文本。
+
+## 目录
+
+- `src/`：React 源码
+- `bundle/`：给 Anna App 使用的静态产物
+- `manifest.json`：静态 SPA 的 UI 声明
+- `scripts/copy-bundle.mjs`：把构建结果复制到 `bundle/`
