@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import PresentOverlay from "./components/PresentOverlay.jsx";
+import { useEffect, useMemo, useRef, useState } from "react";
 import SlideCanvas from "./components/SlideCanvas.jsx";
 import { connectAnnaRuntime } from "./lib/anna.js";
-import { downloadPptx, downloadSpeakerNotes } from "./lib/exportDeck.js";
+import { downloadPptx } from "./lib/exportDeck.js";
 import { clampPageCount } from "./lib/json.js";
 import { generateDeck, generateOutline, resolveActiveProvider } from "./lib/llm.js";
 import { createWorkId, loadWorks, saveWork } from "./lib/works.js";
@@ -26,8 +25,21 @@ function formatTime(value) {
   return date.toLocaleString("zh-CN", { hour12: false });
 }
 
+function outlineReady(outline) {
+  return outline.length > 0 && outline.every((item) => String(item.title || "").trim());
+}
+
+function persistablePages(pages) {
+  return pages.map((page) => ({
+    title: page.title,
+    bullets: page.bullets || [],
+    imageHint: page.imageHint || "",
+    image: page.image || "",
+  }));
+}
+
 export default function App() {
-  const [view, setView] = useState(VIEWS.CREATE);
+  const [view, setView] = useState(VIEWS.WORKS);
   const [createStep, setCreateStep] = useState("form");
   const [topic, setTopic] = useState("");
   const [audience, setAudience] = useState("");
@@ -38,19 +50,44 @@ export default function App() {
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [failedKind, setFailedKind] = useState("");
   const [provider, setProvider] = useState("mock");
-  const [presenting, setPresenting] = useState(false);
   const [works, setWorks] = useState(() => loadWorks());
   const [currentWorkId, setCurrentWorkId] = useState("");
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuRef = useRef(null);
+  const thumbsRef = useRef(null);
+  const thumbBarRef = useRef(null);
+  const thumbDragRef = useRef(null);
+  const [thumbBar, setThumbBar] = useState({ visible: false, top: 0, height: 48 });
+  const [showing, setShowing] = useState(false);
 
   useEffect(() => {
     connectAnnaRuntime().then(() => resolveActiveProvider().then(setProvider));
   }, []);
 
+  useEffect(() => {
+    if (!createMenuOpen) return undefined;
+    function onPointerDown(event) {
+      if (!createMenuRef.current?.contains(event.target)) setCreateMenuOpen(false);
+    }
+    function onKey(event) {
+      if (event.key === "Escape") setCreateMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [createMenuOpen]);
+
   const current = pages[active];
-  const canGenerateOutline = topic.trim().length > 0 && !busy;
+  const generating = Boolean(busy);
+  const canGenerateOutline = topic.trim().length > 0 && !generating;
   const hasOutline = outline.length > 0;
   const hasPages = pages.length > 0;
+  const canGenerateDeck = outlineReady(outline) && !generating;
 
   const brief = useMemo(
     () => ({
@@ -72,7 +109,7 @@ export default function App() {
       extra: brief.extra,
       pageCount: brief.pageCount,
       outline: nextOutline,
-      pages: nextPages,
+      pages: persistablePages(nextPages),
       createdAt: existing?.createdAt || new Date().toISOString(),
     });
     setWorks(saved);
@@ -93,7 +130,13 @@ export default function App() {
   function openCreate(step = "form") {
     setView(VIEWS.CREATE);
     setCreateStep(stepEnabled(step) ? step : "form");
+    setCreateMenuOpen(false);
     setError("");
+  }
+
+  function startNewWork() {
+    resetDraft();
+    openCreate("form");
   }
 
   function resetDraft() {
@@ -107,33 +150,46 @@ export default function App() {
     setCurrentWorkId("");
     setCreateStep("form");
     setError("");
+    setFailedKind("");
+    setBusy("");
+    setShowing(false);
   }
 
   async function onCreateOutline(event) {
-    event.preventDefault();
+    event?.preventDefault?.();
     if (!brief.topic) {
       setError("请填写主题。");
+      setFailedKind("");
       return;
     }
     setError("");
+    setFailedKind("");
     setBusy("正在生成大纲…");
+    setView(VIEWS.CREATE);
+    setCreateStep("form");
     try {
       const next = await generateOutline(brief);
       setOutline(next);
       setPages([]);
       setActive(0);
       setCreateStep("outline");
-      setView(VIEWS.CREATE);
     } catch (err) {
       setError(err.message || "大纲生成失败。");
+      setFailedKind("outline");
     } finally {
       setBusy("");
     }
   }
 
   async function onCreateDeck() {
+    if (!outlineReady(outline)) {
+      setError("请先补全每一页的大纲标题。");
+      return;
+    }
     setError("");
+    setFailedKind("");
     setBusy("正在生成全部页面…");
+    setCreateStep("outline");
     try {
       const next = await generateDeck({ ...brief, outline });
       const workId = currentWorkId || createWorkId();
@@ -145,34 +201,121 @@ export default function App() {
         extra: brief.extra,
         pageCount: brief.pageCount,
         outline,
-        pages: next,
+        pages: persistablePages(next),
         createdAt: existing?.createdAt || new Date().toISOString(),
       });
       setCurrentWorkId(workId);
       setWorks(saved);
-      setPages(next);
+      setPages(persistablePages(next));
       setActive(0);
       setCreateStep("slides");
     } catch (err) {
       setError(err.message || "整份生成失败。");
+      setFailedKind("deck");
     } finally {
       setBusy("");
     }
   }
 
-  function updateOutlineTitle(index, title) {
-    setOutline((prev) => prev.map((item, i) => (i === index ? { ...item, title } : item)));
+  function updateOutlineItem(index, patch) {
+    setOutline((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   }
 
   function updatePage(patch) {
     setPages((prev) => prev.map((page, i) => (i === active ? { ...page, ...patch } : page)));
   }
 
-  function updateBullet(bulletIndex, value) {
-    const bullets = [...(current?.bullets || [])];
-    bullets[bulletIndex] = value;
-    updatePage({ bullets });
+  function goPage(nextIndex) {
+    setActive(Math.min(pages.length - 1, Math.max(0, nextIndex)));
   }
+
+  function syncThumbBar() {
+    const el = thumbsRef.current;
+    if (!el) return;
+    const overflow = el.scrollHeight - el.clientHeight;
+    if (overflow <= 1) {
+      setThumbBar({ visible: false, top: 0, height: 48 });
+      return;
+    }
+    const height = Math.max(36, (el.clientHeight / el.scrollHeight) * el.clientHeight);
+    const maxTop = Math.max(0, el.clientHeight - height);
+    const top = (el.scrollTop / overflow) * maxTop;
+    setThumbBar({ visible: true, top, height });
+  }
+
+  function moveThumbBarTo(clientY) {
+    const list = thumbsRef.current;
+    const track = thumbBarRef.current;
+    const drag = thumbDragRef.current;
+    if (!list || !track || !drag) return;
+    const overflow = list.scrollHeight - list.clientHeight;
+    const maxTop = Math.max(0, track.clientHeight - thumbBar.height);
+    const top = Math.min(maxTop, Math.max(0, clientY - drag.trackTop - drag.offset));
+    list.scrollTop = maxTop <= 0 || overflow <= 0 ? 0 : (top / maxTop) * overflow;
+    syncThumbBar();
+  }
+
+  function onThumbBarPointerDown(event) {
+    const list = thumbsRef.current;
+    const track = thumbBarRef.current;
+    if (!list || !track) return;
+    event.preventDefault();
+    track.setPointerCapture(event.pointerId);
+    const rect = track.getBoundingClientRect();
+    const thumbRect = track.querySelector(".slide-thumbs-bar-thumb")?.getBoundingClientRect();
+    const onThumb = thumbRect && event.clientY >= thumbRect.top && event.clientY <= thumbRect.bottom;
+    const offset = onThumb ? event.clientY - thumbRect.top : thumbBar.height / 2;
+    thumbDragRef.current = { offset, trackTop: rect.top };
+    moveThumbBarTo(event.clientY);
+  }
+
+  function onThumbBarPointerMove(event) {
+    if (!thumbDragRef.current) return;
+    moveThumbBarTo(event.clientY);
+  }
+
+  function onThumbBarPointerUp(event) {
+    if (!thumbDragRef.current) return;
+    thumbDragRef.current = null;
+    if (thumbBarRef.current?.hasPointerCapture?.(event.pointerId)) {
+      thumbBarRef.current.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  useEffect(() => {
+    if (view !== VIEWS.CREATE || createStep !== "slides") return undefined;
+    syncThumbBar();
+    const el = thumbsRef.current;
+    if (!el) return undefined;
+    const observer = new ResizeObserver(() => syncThumbBar());
+    observer.observe(el);
+    function onWheel(event) {
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      if (!delta) return;
+      const next = Math.min(el.scrollHeight - el.clientHeight, Math.max(0, el.scrollTop + delta));
+      if (next === el.scrollTop) return;
+      event.preventDefault();
+      el.scrollTop = next;
+      syncThumbBar();
+    }
+    el.addEventListener("wheel", onWheel, { passive: false });
+    const bar = thumbBarRef.current;
+    function onBarWheel(event) {
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      if (!delta) return;
+      event.preventDefault();
+      el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, Math.max(0, el.scrollTop + delta));
+      syncThumbBar();
+    }
+    bar?.addEventListener("wheel", onBarWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("wheel", onWheel);
+      bar?.removeEventListener("wheel", onBarWheel);
+    };
+  }, [view, createStep, pages, active, thumbBar.visible, thumbBar.height]);
 
   function openWork(work) {
     setTopic(work.topic || "");
@@ -180,36 +323,56 @@ export default function App() {
     setPageCount(work.pageCount || 8);
     setExtra(work.extra || "");
     setOutline(Array.isArray(work.outline) ? work.outline : []);
-    setPages(Array.isArray(work.pages) ? work.pages : []);
+    setPages(Array.isArray(work.pages) ? persistablePages(work.pages) : []);
     setActive(0);
     setCurrentWorkId(work.id);
     setError("");
+    setFailedKind("");
     setView(VIEWS.CREATE);
     setCreateStep(Array.isArray(work.pages) && work.pages.length > 0 ? "slides" : "outline");
+    setShowing(false);
   }
 
-  async function enterPresent() {
-    setPresenting(true);
-    try {
-      await document.documentElement.requestFullscreen?.();
-    } catch {
-      // 宿主未授予全屏权限时，仍使用铺满窗口的预览层。
-    }
-  }
-
-  async function exitPresent() {
-    setPresenting(false);
-    if (document.fullscreenElement) {
-      try {
-        await document.exitFullscreen();
-      } catch {
-        // ignore
+  useEffect(() => {
+    if (view !== VIEWS.CREATE || createStep !== "slides" || pages.length === 0) return undefined;
+    function onKey(event) {
+      if (showing) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setShowing(false);
+          return;
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          setActive((index) => Math.min(pages.length - 1, index + 1));
+        }
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          setActive((index) => Math.max(0, index - 1));
+        }
+        return;
+      }
+      const target = event.target;
+      if (target && (target.isContentEditable || target.closest?.("[contenteditable='true']"))) return;
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setActive((index) => Math.min(pages.length - 1, index + 1));
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setActive((index) => Math.max(0, index - 1));
       }
     }
-  }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, createStep, pages.length, showing]);
 
   return (
-    <div className="min-h-screen">
+    <div
+      className={`flex flex-col ${
+        view === VIEWS.CREATE && createStep === "slides" ? "slides-shell" : "min-h-screen"
+      }`}
+    >
       <header className="border-b border-stone-200 bg-[#fbfaf7]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-4">
           <div>
@@ -226,20 +389,61 @@ export default function App() {
               onClick={() => {
                 setWorks(loadWorks());
                 setView(VIEWS.WORKS);
+                setCreateMenuOpen(false);
                 setError("");
+                setShowing(false);
               }}
             >
               我的作品
             </button>
-            <button
-              type="button"
-              className={`rounded-lg px-3 py-2 text-sm ${
-                view === VIEWS.CREATE ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
-              }`}
-              onClick={() => openCreate(createStep)}
-            >
-              AI 创建
-            </button>
+            <div className="relative" ref={createMenuRef}>
+              <button
+                type="button"
+                className={`rounded-lg px-3 py-2 text-sm ${
+                  view === VIEWS.CREATE ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
+                }`}
+                aria-expanded={createMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => {
+                  setView(VIEWS.CREATE);
+                  setCreateMenuOpen((open) => !open);
+                  setError("");
+                }}
+              >
+                AI 创建
+                <span className="ml-1 text-xs opacity-70">▾</span>
+              </button>
+              {createMenuOpen ? (
+                <div
+                  className="absolute right-0 z-20 mt-2 min-w-40 rounded-xl border border-stone-200 bg-white p-1 shadow-lg"
+                  role="menu"
+                >
+                  {CREATE_STEPS.map((step) => {
+                    const enabled = stepEnabled(step.id) && !generating;
+                    const selected = view === VIEWS.CREATE && createStep === step.id;
+                    return (
+                      <button
+                        key={step.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={!enabled}
+                        onClick={() => enabled && openCreate(step.id)}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${
+                          selected
+                            ? "bg-stone-900 text-white"
+                            : enabled
+                              ? "text-stone-700 hover:bg-stone-100"
+                              : "cursor-not-allowed text-stone-400"
+                        }`}
+                      >
+                        <span>{step.label}</span>
+                        {selected ? <span className="text-xs text-[#c4a46a]">当前</span> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           </nav>
 
           <p className="text-sm text-stone-500">
@@ -248,10 +452,40 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 py-6">
+      <main
+        className={`mx-auto flex w-full flex-1 flex-col px-5 py-6 ${
+          createStep === "slides" && view === VIEWS.CREATE ? "min-h-0 max-w-7xl" : "max-w-6xl"
+        }`}
+      >
+        {generating ? (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {busy}完成后会自动进入下一步。
+          </div>
+        ) : null}
+
         {error ? (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {error}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <p>{error}</p>
+            {failedKind === "outline" ? (
+              <button
+                type="button"
+                className="rounded-lg bg-stone-900 px-3 py-1.5 text-white"
+                onClick={() => onCreateOutline()}
+                disabled={generating}
+              >
+                重试生成大纲
+              </button>
+            ) : null}
+            {failedKind === "deck" ? (
+              <button
+                type="button"
+                className="rounded-lg bg-stone-900 px-3 py-1.5 text-white"
+                onClick={onCreateDeck}
+                disabled={generating}
+              >
+                重试生成全部页面
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -265,12 +499,9 @@ export default function App() {
               <button
                 type="button"
                 className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
-                onClick={() => {
-                  resetDraft();
-                  openCreate("form");
-                }}
+                onClick={startNewWork}
               >
-                去 AI 创建
+                新建一份
               </button>
             </div>
 
@@ -281,10 +512,7 @@ export default function App() {
                 <button
                   type="button"
                   className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
-                  onClick={() => {
-                    resetDraft();
-                    openCreate("form");
-                  }}
+                  onClick={startNewWork}
                 >
                   开始创建
                 </button>
@@ -312,47 +540,7 @@ export default function App() {
             )}
           </section>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)]">
-            <aside className="rounded-2xl bg-white p-3 shadow-sm">
-              <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">AI 创建</p>
-              <div className="flex flex-col gap-1">
-                {CREATE_STEPS.map((step) => {
-                  const enabled = stepEnabled(step.id);
-                  const selected = createStep === step.id;
-                  return (
-                    <button
-                      key={step.id}
-                      type="button"
-                      disabled={!enabled}
-                      onClick={() => enabled && setCreateStep(step.id)}
-                      className={`rounded-lg px-3 py-2 text-left text-sm ${
-                        selected
-                          ? "bg-stone-900 text-white"
-                          : enabled
-                            ? "hover:bg-stone-100"
-                            : "cursor-not-allowed text-stone-400"
-                      }`}
-                    >
-                      {step.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {hasPages ? (
-                <button
-                  type="button"
-                  className="mt-4 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-                  onClick={() => {
-                    resetDraft();
-                    setCreateStep("form");
-                  }}
-                >
-                  新建一份
-                </button>
-              ) : null}
-            </aside>
-
-            <div>
+          <div className={createStep === "slides" ? "flex min-h-0 flex-1 flex-col" : undefined}>
               {createStep === "form" ? (
                 <form onSubmit={onCreateOutline} className="rounded-2xl bg-white p-6 shadow-sm">
                   <h2 className="text-lg font-semibold">填写演示信息</h2>
@@ -366,6 +554,7 @@ export default function App() {
                       onChange={(e) => setTopic(e.target.value)}
                       placeholder="例如：城市夜间公共交通优化"
                       required
+                      disabled={generating}
                     />
                   </label>
 
@@ -376,6 +565,7 @@ export default function App() {
                       value={audience}
                       onChange={(e) => setAudience(e.target.value)}
                       placeholder="例如：市政交通部门"
+                      disabled={generating}
                     />
                   </label>
 
@@ -388,6 +578,7 @@ export default function App() {
                       className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
                       value={pageCount}
                       onChange={(e) => setPageCount(e.target.value)}
+                      disabled={generating}
                     />
                   </label>
 
@@ -398,6 +589,7 @@ export default function App() {
                       value={extra}
                       onChange={(e) => setExtra(e.target.value)}
                       placeholder="可粘贴背景、数据或希望强调的观点"
+                      disabled={generating}
                     />
                   </label>
 
@@ -406,7 +598,7 @@ export default function App() {
                     disabled={!canGenerateOutline}
                     className="mt-6 rounded-lg bg-stone-900 px-4 py-2 text-white disabled:opacity-50"
                   >
-                    {busy || "生成大纲"}
+                    {busy || (failedKind === "outline" ? "重试生成大纲" : "生成大纲")}
                   </button>
                 </form>
               ) : null}
@@ -416,23 +608,32 @@ export default function App() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-semibold">确认大纲</h2>
-                      <p className="text-sm text-stone-500">可改每页标题。生成整份后，改文字不会再次调用模型。</p>
+                      <p className="text-sm text-stone-500">可改每页标题和意图。生成整份后，改文字不会再次调用模型。</p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                        onClick={() => onCreateOutline()}
+                        disabled={generating || !brief.topic}
+                      >
+                        重新生成大纲
+                      </button>
                       <button
                         type="button"
                         className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
                         onClick={() => setCreateStep("form")}
+                        disabled={generating}
                       >
                         返回修改信息
                       </button>
                       <button
                         type="button"
-                        disabled={Boolean(busy) || !hasOutline}
+                        disabled={!canGenerateDeck}
                         className="rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-50"
                         onClick={onCreateDeck}
                       >
-                        {busy || "生成全部页面"}
+                        {busy || (failedKind === "deck" ? "重试生成全部页面" : hasPages ? "按当前大纲重新生成" : "生成全部页面")}
                       </button>
                     </div>
                   </div>
@@ -443,94 +644,120 @@ export default function App() {
                         <li key={index} className="rounded-xl border border-stone-200 p-3">
                           <p className="text-xs text-stone-500">
                             第 {index + 1} 页{index === 0 ? " · 标题页" : ""}
-                            {item.intent ? ` · ${item.intent}` : ""}
                           </p>
-                          <input
-                            className="mt-2 w-full rounded-lg border border-stone-300 px-3 py-2"
-                            value={item.title}
-                            onChange={(e) => updateOutlineTitle(index, e.target.value)}
-                          />
+                          <label className="mt-2 block text-sm font-medium">
+                            标题
+                            <input
+                              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                              value={item.title}
+                              onChange={(e) => updateOutlineItem(index, { title: e.target.value })}
+                              disabled={generating}
+                            />
+                          </label>
+                          <label className="mt-2 block text-sm font-medium">
+                            本页意图
+                            <input
+                              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+                              value={item.intent || ""}
+                              onChange={(e) => updateOutlineItem(index, { intent: e.target.value })}
+                              disabled={generating}
+                            />
+                          </label>
                         </li>
                       ))}
                     </ol>
                   ) : (
-                    <p className="mt-6 text-sm text-stone-500">请先填写信息并生成大纲。</p>
+                    <div className="mt-6">
+                      <p className="text-sm text-stone-500">请先填写信息并生成大纲。</p>
+                      <button
+                        type="button"
+                        className="mt-4 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                        onClick={() => setCreateStep("form")}
+                      >
+                        去填写信息
+                      </button>
+                    </div>
                   )}
                 </section>
               ) : null}
 
               {createStep === "slides" && current ? (
-                <section className="grid gap-4 xl:grid-cols-[200px_minmax(0,1fr)]">
-                  <aside className="rounded-2xl bg-white p-3 shadow-sm">
-                    <p className="px-2 pb-2 text-xs tracking-wide text-stone-500">页面</p>
-                    <div className="flex flex-col gap-1">
+                <section className="slide-editor">
+                  <aside className="slide-thumbs-shell" aria-label="幻灯片缩略图">
+                    <div className="slide-thumbs" id="slide-thumbs" ref={thumbsRef} onScroll={syncThumbBar} tabIndex={0}>
                       {pages.map((page, index) => (
                         <button
                           key={index}
                           type="button"
-                          onClick={() => setActive(index)}
-                          className={`rounded-lg px-3 py-2 text-left text-sm ${
-                            index === active ? "bg-stone-900 text-white" : "hover:bg-stone-100"
-                          }`}
+                          className={`slide-thumb${index === active ? " is-active" : ""}`}
+                          aria-label={`第 ${index + 1} 页 ${page.title}`}
+                          aria-current={index === active ? "page" : undefined}
+                          onClick={() => goPage(index)}
                         >
-                          <span className="block text-xs opacity-70">第 {index + 1} 页</span>
-                          {page.title}
+                          <SlideCanvas page={page} index={index} audience={brief.audience} compact />
                         </button>
                       ))}
                     </div>
+                    {thumbBar.visible ? (
+                      <div
+                        className="slide-thumbs-bar"
+                        ref={thumbBarRef}
+                        role="scrollbar"
+                        aria-label="缩略图列表滚动条"
+                        aria-controls="slide-thumbs"
+                        aria-orientation="vertical"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        onPointerDown={onThumbBarPointerDown}
+                        onPointerMove={onThumbBarPointerMove}
+                        onPointerUp={onThumbBarPointerUp}
+                        onPointerCancel={onThumbBarPointerUp}
+                      >
+                        <div
+                          className="slide-thumbs-bar-thumb"
+                          style={{ height: `${thumbBar.height}px`, transform: `translateY(${thumbBar.top}px)` }}
+                        />
+                      </div>
+                    ) : null}
                   </aside>
 
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                        onClick={() => setCreateStep("outline")}
-                      >
-                        返回大纲
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-lg bg-stone-900 px-3 py-2 text-sm text-white"
-                        onClick={enterPresent}
-                      >
-                        全屏预览
-                      </button>
-                    </div>
-
-                    <SlideCanvas page={current} index={active} audience={brief.audience} />
-
-                    <div className="rounded-2xl bg-white p-4 shadow-sm">
-                      <label className="block text-sm font-medium">
-                        标题
-                        <input
-                          className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-                          value={current.title}
-                          onChange={(e) => updatePage({ title: e.target.value })}
-                        />
-                      </label>
-
-                      <div className="mt-4 space-y-2">
-                        <p className="text-sm font-medium">要点</p>
-                        {current.bullets.map((bullet, bulletIndex) => (
-                          <input
-                            key={bulletIndex}
-                            className="w-full rounded-lg border border-stone-300 px-3 py-2"
-                            value={bullet}
-                            onChange={(e) => updateBullet(bulletIndex, e.target.value)}
-                          />
-                        ))}
+                  <div className="slide-stage">
+                    <button
+                      type="button"
+                      className="slide-arrow"
+                      aria-label="上一页"
+                      disabled={active === 0}
+                      onClick={() => goPage(active - 1)}
+                    >
+                      ‹
+                    </button>
+                    <div className="slide-stage-main">
+                      <div className="slide-stage-actions">
+                        <button
+                          type="button"
+                          className="slide-show-btn"
+                          onClick={() => setShowing(true)}
+                        >
+                          放映
+                        </button>
                       </div>
-
-                      <label className="mt-4 block text-sm font-medium">
-                        演讲稿
-                        <textarea
-                          className="mt-1 min-h-32 w-full rounded-lg border border-stone-300 px-3 py-2"
-                          value={current.notes}
-                          onChange={(e) => updatePage({ notes: e.target.value })}
-                        />
-                      </label>
+                      <SlideCanvas
+                        page={current}
+                        index={active}
+                        audience={brief.audience}
+                        editable
+                        onChange={updatePage}
+                      />
                     </div>
+                    <button
+                      type="button"
+                      className="slide-arrow"
+                      aria-label="下一页"
+                      disabled={active === pages.length - 1}
+                      onClick={() => goPage(active + 1)}
+                    >
+                      ›
+                    </button>
                   </div>
                 </section>
               ) : null}
@@ -538,16 +765,27 @@ export default function App() {
               {createStep === "slides" && !current ? (
                 <section className="rounded-2xl bg-white p-6 shadow-sm">
                   <p className="text-sm text-stone-500">请先生成全部页面。</p>
+                  {hasOutline ? (
+                    <button
+                      type="button"
+                      className="mt-4 rounded-lg bg-stone-900 px-4 py-2 text-sm text-white"
+                      onClick={() => setCreateStep("outline")}
+                    >
+                      返回大纲
+                    </button>
+                  ) : null}
                 </section>
               ) : null}
 
               {createStep === "download" ? (
-                <section className="rounded-2xl bg-white p-6 shadow-sm">
-                  <h2 className="text-lg font-semibold">下载</h2>
+                <section className="mx-auto max-w-xl rounded-2xl bg-white p-6 shadow-sm">
+                  <p className="text-xs tracking-[0.16em] text-[#c4a46a]">下载</p>
                   {hasPages ? (
                     <>
-                      <p className="mt-1 text-sm text-stone-500">
-                        《{brief.topic || "演示文稿"}》共 {pages.length} 页。PPTX 会写入各页演讲稿备注。
+                      <h2 className="mt-2 text-xl font-semibold">{brief.topic || "演示文稿"}</h2>
+                      <p className="mt-2 text-sm text-stone-500">
+                        {brief.audience ? `面向 ${brief.audience}` : "未指定受众"}
+                        {` · ${pages.length} 页`}
                       </p>
                       <div className="mt-6 flex flex-wrap gap-2">
                         <button
@@ -556,13 +794,6 @@ export default function App() {
                           onClick={() => downloadPptx({ topic: brief.topic, audience: brief.audience, pages })}
                         >
                           下载 PPTX
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm"
-                          onClick={() => downloadSpeakerNotes({ topic: brief.topic, pages })}
-                        >
-                          下载演讲稿
                         </button>
                         <button
                           type="button"
@@ -578,19 +809,42 @@ export default function App() {
                   )}
                 </section>
               ) : null}
-            </div>
           </div>
         )}
       </main>
 
-      {presenting && current ? (
-        <PresentOverlay
-          pages={pages}
-          index={active}
-          audience={brief.audience}
-          onIndex={setActive}
-          onClose={exitPresent}
-        />
+      {showing && current ? (
+        <div className="slide-show" role="dialog" aria-label="幻灯片放映">
+          <button type="button" className="slide-show-exit" onClick={() => setShowing(false)}>
+            退出放映
+          </button>
+          <button
+            type="button"
+            className="slide-arrow slide-show-arrow"
+            aria-label="上一页"
+            disabled={active === 0}
+            onClick={() => goPage(active - 1)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="slide-show-hit"
+            aria-label="下一页"
+            onClick={() => goPage(Math.min(pages.length - 1, active + 1))}
+          >
+            <SlideCanvas page={current} index={active} audience={brief.audience} />
+          </button>
+          <button
+            type="button"
+            className="slide-arrow slide-show-arrow"
+            aria-label="下一页"
+            disabled={active === pages.length - 1}
+            onClick={() => goPage(active + 1)}
+          >
+            ›
+          </button>
+        </div>
       ) : null}
     </div>
   );

@@ -1,29 +1,14 @@
 import PptxGenJS from "pptxgenjs";
 
-function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
 function safeName(topic) {
   return (topic || "演示文稿").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 40);
 }
 
-export function downloadSpeakerNotes({ topic, pages }) {
-  const lines = [`${topic}`, ""];
-  pages.forEach((page, index) => {
-    lines.push(`第 ${index + 1} 页  ${page.title}`);
-    lines.push(page.notes || "");
-    lines.push("");
-  });
-  const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
-  downloadBlob(blob, `${safeName(topic)}-演讲稿.txt`);
+function imageHintFor(page) {
+  const hint = String(page?.imageHint || "").trim();
+  if (hint) return hint;
+  const title = String(page?.title || "").trim();
+  return title ? `适合搭配「${title}」的现场照片或示意图` : "适合本页内容的现场照片或示意图";
 }
 
 export async function downloadPptx({ topic, audience, pages }) {
@@ -59,38 +44,59 @@ export async function downloadPptx({ topic, audience, pages }) {
         fontSize: 16,
         color: "D6D3CD",
       });
-    } else {
-      slide.addShape(pptx.ShapeType.rect, {
-        x: 0.8,
-        y: 0.55,
-        w: 0.7,
-        h: 0.08,
-        fill: { color: "C4A46A" },
-      });
-      slide.addText(page.title, {
-        x: 0.8,
-        y: 0.75,
-        w: 11.7,
-        h: 0.8,
-        fontFace: "Microsoft YaHei",
-        fontSize: 26,
-        color: "1C1917",
-        bold: true,
-      });
-      (page.bullets || []).forEach((bullet, bulletIndex) => {
-        slide.addText(`•  ${bullet}`, {
-          x: 0.9,
-          y: 1.85 + bulletIndex * 0.72,
-          w: 11.4,
-          h: 0.64,
-          fontFace: "Microsoft YaHei",
-          fontSize: 18,
-          color: "292524",
-        });
-      });
+      return;
     }
 
-    slide.addNotes(page.notes || "");
+    slide.addShape(pptx.ShapeType.rect, {
+      x: 0.8,
+      y: 0.55,
+      w: 0.7,
+      h: 0.08,
+      fill: { color: "C4A46A" },
+    });
+    slide.addText(page.title, {
+      x: 0.8,
+      y: 0.75,
+      w: 11.7,
+      h: 0.8,
+      fontFace: "Microsoft YaHei",
+      fontSize: 26,
+      color: "1C1917",
+      bold: true,
+    });
+    (page.bullets || []).forEach((bullet, bulletIndex) => {
+      slide.addText(`•  ${bullet}`, {
+        x: 0.9,
+        y: 1.8 + bulletIndex * 0.78,
+        w: 6.3,
+        h: 0.7,
+        fontFace: "Microsoft YaHei",
+        fontSize: 16,
+        color: "292524",
+      });
+    });
+
+    if (page.image) {
+      slide.addImage({
+        data: page.image,
+        x: 7.55,
+        y: 1.8,
+        w: 4.95,
+        h: 4.7,
+      });
+    } else {
+      slide.addText(imageHintFor(page), {
+        x: 7.55,
+        y: 3.7,
+        w: 4.95,
+        h: 1.1,
+        fontFace: "Microsoft YaHei",
+        fontSize: 14,
+        color: "8A7344",
+        align: "center",
+        valign: "middle",
+      });
+    }
   });
 
   await pptx.writeFile({ fileName: `${safeName(topic)}.pptx` });
