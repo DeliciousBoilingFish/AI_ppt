@@ -57,15 +57,6 @@ export async function downloadPptx({ topic, audience, pages }) {
         h: 0.08,
         fill: { color: "C4A46A" },
       });
-      slide.addText(audience ? `面向 ${audience}` : page.bullets?.[0] || "", {
-        x: inchX(8),
-        y: inchY(46),
-        w: inchX(84),
-        h: 0.4,
-        fontFace: "Microsoft YaHei",
-        fontSize: 16,
-        color: "D6D3CD",
-      });
     } else {
       slide.addShape(pptx.ShapeType.rect, {
         x: inchX(8),
