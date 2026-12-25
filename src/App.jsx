@@ -1,9 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import SlideCanvas from "./components/SlideCanvas.jsx";
+import SlideToolbar from "./components/SlideToolbar.jsx";
 import { connectAnnaRuntime } from "./lib/anna.js";
 import { downloadPptx } from "./lib/exportDeck.js";
 import { clampPageCount } from "./lib/json.js";
 import { generateDeck, generateOutline, resolveActiveProvider } from "./lib/llm.js";
+import {
+  DEFAULT_FONT,
+  DEFAULT_SIZE,
+  boxFontSize,
+  ensurePageBoxes,
+  insertImageBox,
+  insertTextBox,
+  updateBox,
+} from "./lib/slideBoxes.js";
 import { createWorkId, loadWorks, saveWork } from "./lib/works.js";
 
 const VIEWS = {
@@ -30,12 +40,7 @@ function outlineReady(outline) {
 }
 
 function persistablePages(pages) {
-  return pages.map((page) => ({
-    title: page.title,
-    bullets: page.bullets || [],
-    imageHint: page.imageHint || "",
-    image: page.image || "",
-  }));
+  return pages.map((page, index) => ensurePageBoxes(page, index));
 }
 
 export default function App() {
@@ -61,6 +66,9 @@ export default function App() {
   const thumbDragRef = useRef(null);
   const [thumbBar, setThumbBar] = useState({ visible: false, top: 0, height: 48 });
   const [showing, setShowing] = useState(false);
+  const [selectedBoxId, setSelectedBoxId] = useState("");
+  const [toolbarFont, setToolbarFont] = useState(DEFAULT_FONT);
+  const [toolbarSize, setToolbarSize] = useState(DEFAULT_SIZE);
 
   useEffect(() => {
     connectAnnaRuntime().then(() => resolveActiveProvider().then(setProvider));
@@ -153,6 +161,9 @@ export default function App() {
     setFailedKind("");
     setBusy("");
     setShowing(false);
+    setSelectedBoxId("");
+    setToolbarFont(DEFAULT_FONT);
+    setToolbarSize(DEFAULT_SIZE);
   }
 
   async function onCreateOutline(event) {
@@ -222,11 +233,47 @@ export default function App() {
   }
 
   function updatePage(patch) {
-    setPages((prev) => prev.map((page, i) => (i === active ? { ...page, ...patch } : page)));
+    setPages((prev) => prev.map((page, i) => (i === active ? ensurePageBoxes({ ...page, ...patch }, i) : page)));
   }
 
   function goPage(nextIndex) {
     setActive(Math.min(pages.length - 1, Math.max(0, nextIndex)));
+    setSelectedBoxId("");
+  }
+
+  function selectedBox() {
+    if (!current) return null;
+    return ensurePageBoxes(current, active).boxes.find((box) => box.id === selectedBoxId) || null;
+  }
+
+  function applySelectedType(patch) {
+    const box = selectedBox();
+    if (!box || box.kind !== "text") return;
+    updatePage(updateBox(ensurePageBoxes(current, active), box.id, patch));
+  }
+
+  function onInsertText() {
+    const page = ensurePageBoxes(current, active);
+    const inserted = insertTextBox(page, { fontFamily: toolbarFont, fontSize: toolbarSize });
+    updatePage(inserted.page);
+    setSelectedBoxId(inserted.box.id);
+  }
+
+  function onInsertImage(image) {
+    const page = ensurePageBoxes(current, active);
+    const inserted = insertImageBox(page, image);
+    updatePage(inserted.page);
+    setSelectedBoxId(inserted.box.id);
+  }
+
+  function onSelectBox(boxId) {
+    setSelectedBoxId(boxId);
+    if (!boxId || !current) return;
+    const box = ensurePageBoxes(current, active).boxes.find((item) => item.id === boxId);
+    if (box?.kind === "text") {
+      setToolbarFont(box.fontFamily || DEFAULT_FONT);
+      setToolbarSize(boxFontSize(box));
+    }
   }
 
   function syncThumbBar() {
@@ -331,6 +378,7 @@ export default function App() {
     setView(VIEWS.CREATE);
     setCreateStep(Array.isArray(work.pages) && work.pages.length > 0 ? "slides" : "outline");
     setShowing(false);
+    setSelectedBoxId("");
   }
 
   useEffect(() => {
@@ -732,20 +780,28 @@ export default function App() {
                       ‹
                     </button>
                     <div className="slide-stage-main">
-                      <div className="slide-stage-actions">
-                        <button
-                          type="button"
-                          className="slide-show-btn"
-                          onClick={() => setShowing(true)}
-                        >
-                          放映
-                        </button>
-                      </div>
+                      <SlideToolbar
+                        fontFamily={toolbarFont}
+                        fontSize={toolbarSize}
+                        onFontFamily={(value) => {
+                          setToolbarFont(value);
+                          applySelectedType({ fontFamily: value });
+                        }}
+                        onFontSize={(value) => {
+                          setToolbarSize(value);
+                          applySelectedType({ fontSize: value });
+                        }}
+                        onInsertText={onInsertText}
+                        onInsertImage={onInsertImage}
+                        onShow={() => setShowing(true)}
+                      />
                       <SlideCanvas
                         page={current}
                         index={active}
                         audience={brief.audience}
                         editable
+                        selectedId={selectedBoxId}
+                        onSelect={onSelectBox}
                         onChange={updatePage}
                       />
                     </div>
